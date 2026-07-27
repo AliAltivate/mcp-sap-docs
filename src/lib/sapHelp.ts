@@ -102,12 +102,18 @@ export async function searchSapHelp(query: string): Promise<SearchResponse> {
       source: "help"
     }));
 
-    // Store the full search results in a simple cache for retrieval
-    // In a real implementation, you might want a more sophisticated cache
+    // Store the full search results in a simple cache for retrieval.
+    // Cap at 200 entries using insertion-order LRU: when full, evict the oldest key.
     if (!global.sapHelpSearchCache) {
       global.sapHelpSearchCache = new Map();
     }
     results.forEach(hit => {
+      if (global.sapHelpSearchCache!.size >= 200) {
+        const oldestKey = global.sapHelpSearchCache!.keys().next().value as string | undefined;
+        if (oldestKey !== undefined) {
+          global.sapHelpSearchCache!.delete(oldestKey);
+        }
+      }
       global.sapHelpSearchCache!.set(hit.loio, hit);
     });
 
@@ -323,4 +329,101 @@ ${cleanText}
   } catch (error: any) {
     throw new Error(`Failed to get SAP Help content: ${error.message}`);
   }
+}
+
+/**
+ * Fetch a SAP Help Portal page directly by URL.
+ * Accepts full URLs like https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html
+ * Skips search — useful when you already have the URL from a browser or link.
+ */
+export async function getSapHelpContentByUrl(url: string): Promise<string> {
+  // Parse URL path: /docs/{product}/{deliverable}/{file}.html
+  const u = new URL(url, BASE);
+  const parts = u.pathname.split("/").filter(Boolean);
+  if (parts[0] !== "docs" || parts.length < 4) {
+    throw new Error(
+      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.href}`
+    );
+  }
+
+  const product_url = parts[1];
+  const deliverable_url = parts[2];
+  const topic_url = parts[3];
+  const language = u.searchParams.get("language") || u.searchParams.get("locale") || "en-US";
+
+  // Fetch deliverable metadata
+  const metadataParams = {
+    product_url,
+    topic_url,
+    version: "LATEST",
+    loadlandingpageontopicnotfound: "true",
+    deliverable_url,
+    language,
+    deliverableInfo: "1",
+    toc: "1",
+  };
+
+  const metadataResponse = await fetch(`${BASE}/http.svc/deliverableMetadata?${toQuery(metadataParams)}`, {
+    headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-fetch-url", Referer: BASE },
+  });
+  if (!metadataResponse.ok) {
+    throw new Error(`Metadata request failed: ${metadataResponse.status} ${metadataResponse.statusText}`);
+  }
+
+  const metadataData: SapHelpMetadataResponse = await metadataResponse.json();
+  const deliverable_id = metadataData?.data?.deliverable?.id;
+  const buildNo = metadataData?.data?.deliverable?.buildNo;
+  const file_path = metadataData?.data?.filePath || topic_url;
+
+  if (!deliverable_id || !buildNo || !file_path) {
+    throw new Error("Missing metadata fields (deliverable_id / buildNo / file_path). The URL may not be a standard help.sap.com docs page.");
+  }
+
+  // Fetch page content
+  const pageResponse = await fetch(
+    `${BASE}/http.svc/pagecontent?${toQuery({ deliverableInfo: "1", deliverable_id, buildNo, file_path })}`,
+    { headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-content", Referer: BASE } }
+  );
+  if (!pageResponse.ok) {
+    throw new Error(`Page content request failed: ${pageResponse.status} ${pageResponse.statusText}`);
+  }
+
+  const pageData: SapHelpPageContentResponse = await pageResponse.json();
+  const title = pageData?.data?.currentPage?.t || pageData?.data?.deliverable?.title || url;
+  const bodyHtml = pageData?.data?.body || "";
+
+  if (!bodyHtml) {
+    return `# ${title}\n\nNo content available for this page.`;
+  }
+
+  // Convert HTML to readable markdown (same logic as getSapHelpContent)
+  const cleanText = bodyHtml
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<h([1-6])[^>]*>/gi, (_, l) => "\n" + "#".repeat(parseInt(l)) + " ")
+    .replace(/<\/h[1-6]>/gi, "\n")
+    .replace(/<p[^>]*>/gi, "\n").replace(/<\/p>/gi, "\n")
+    .replace(/<br[^>]*>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ").replace(/<\/li>/gi, "\n")
+    .replace(/<code[^>]*>/gi, "`").replace(/<\/code>/gi, "`")
+    .replace(/<pre[^>]*>/gi, "\n```\n").replace(/<\/pre>/gi, "\n```\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s*\n\s*\n\s*/g, "\n\n")
+    .trim();
+
+  const fullContent = `# ${title}
+
+**Source:** SAP Help Portal
+**URL:** ${url}
+**Product:** ${product_url}
+
+---
+
+${cleanText}
+
+---
+
+*This content is from the SAP Help Portal and represents official SAP documentation.*`;
+
+  return truncateContent(fullContent).content;
 }
