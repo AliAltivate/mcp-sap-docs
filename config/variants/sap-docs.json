@@ -40,7 +40,8 @@
     "/sap-artificial-intelligence",
     "/terraform-provider-btp",
     "/teched2025-dt260",
-    "/architecture-center"
+    "/architecture-center",
+    "/sap-tutorials"
   ],
   "submodulePaths": [
     "sources/sapui5-docs",

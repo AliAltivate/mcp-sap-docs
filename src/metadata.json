@@ -510,6 +510,19 @@
       "baseUrl": "https://github.com/SAP-samples/teched2025-DT260/blob/main",
       "pathPattern": "/{file}",
       "anchorStyle": "github"
+    },
+    {
+      "id": "sap-tutorials",
+      "type": "documentation",
+      "lang": "en",
+      "boost": 0.05,
+      "tags": ["tutorial", "hands-on", "step-by-step", "developers.sap.com", "btp", "cap", "hana", "fiori", "ai"],
+      "description": "SAP Developer Tutorials (full corpus from developers.sap.com Tutorial Navigator)",
+      "libraryId": "/sap-tutorials",
+      "sourcePath": "sap-tutorials/tutorials",
+      "baseUrl": "https://github.com/sap-tutorials/Tutorials/blob/master/tutorials",
+      "pathPattern": "/{file}.md",
+      "anchorStyle": "github"
     }
   ],
   

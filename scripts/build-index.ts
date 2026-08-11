@@ -415,6 +415,15 @@ const SOURCES: SourceConfig[] = [
     description: "Terraform provider documentation for SAP BTP including resources, data sources, list resources, and functions",
     filePattern: "docs/**/*.md",
     type: "markdown" as const
+  },
+  {
+    repoName: "sap-tutorials",
+    absDir: join("sources", "sap-tutorials", "tutorials"),
+    id: "/sap-tutorials",
+    name: "SAP Developer Tutorials",
+    description: "Full tutorial corpus from developers.sap.com Tutorial Navigator - hands-on step-by-step guides for BTP, CAP, HANA, Fiori, AI and integration",
+    filePattern: "**/*.md",
+    type: "markdown" as const
   }
 ];
 
