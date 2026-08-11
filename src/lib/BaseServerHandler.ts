@@ -29,7 +29,7 @@ import {
   readDocumentationResource,
   searchCommunity
 } from "./localDocs.js";
-import { searchSapHelp, getSapHelpContent } from "./sapHelp.js";
+import { searchSapHelp, getSapHelpContent, getSapHelpContentByUrl } from "./sapHelp.js";
 
 import { SearchResponse } from "./types.js";
 import { logger } from "./logger.js";
@@ -361,6 +361,31 @@ QUERY TIPS:
             }
           },
           {
+            name: "sap_help_fetch_url",
+            description: `FETCH SAP HELP PAGE BY URL: sap_help_fetch_url(url="https://help.sap.com/docs/...")
+
+FUNCTION NAME: sap_help_fetch_url
+
+RETRIEVES: Full page content from any SAP Help Portal URL
+ACCEPTS: Direct https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html URLs
+USE WHEN: You have a specific help.sap.com link and want its content without searching first.
+
+EXAMPLE:
+  sap_help_fetch_url(url="https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/1234abc/5678def.html")
+
+NOTE: Only works for /docs/ pages. Overview/landing pages without a FILE.html part are not supported.`,
+            inputSchema: {
+              type: "object",
+              properties: {
+                url: {
+                  type: "string",
+                  description: "Full SAP Help Portal URL. Must be a /docs/PRODUCT/DELIVERABLE/FILE.html page."
+                }
+              },
+              required: ["url"]
+            }
+          },
+          {
             name: "fetch",
             description: `GET SPECIFIC DOCS: fetch(id="result_id")
 
@@ -689,6 +714,29 @@ ChatGPT COMPATIBLE:
       }
 
 
+
+      if (name === "sap_help_fetch_url") {
+        const { url } = args as { url: string };
+        const timing = logger.logToolStart(name, url, clientMetadata);
+        try {
+          const content = await getSapHelpContentByUrl(url);
+          const document: DocumentResult = {
+            id: url,
+            title: `SAP Help Page (${url})`,
+            text: content,
+            url,
+            metadata: { source: "sap-help", contentLength: content.length }
+          };
+          logger.logToolSuccess(name, timing.requestId, timing.startTime, 1, { contentLength: content.length });
+          return createDocumentResponse(document);
+        } catch (error) {
+          logger.logToolError(name, timing.requestId, timing.startTime, error);
+          return createErrorResponse(
+            `Could not fetch SAP Help page. Ensure the URL is a /docs/PRODUCT/DELIVERABLE/FILE.html page. Error: ${(error as Error).message}`,
+            timing.requestId
+          );
+        }
+      }
 
       throw new Error(`Unknown tool: ${name}`);
     });
