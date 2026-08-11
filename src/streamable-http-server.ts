@@ -8,9 +8,15 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { logger } from "./lib/logger.js";
 import { BaseServerHandler } from "./lib/BaseServerHandler.js";
+import { getVariantConfig, isToolEnabled } from "./lib/variant.js";
+import { prefetchFeatureMatrix } from "./lib/softwareHeroes/abapFeatureMatrix.js";
+import { prefetchUi5LibDiff } from "./lib/ui5LibDiff/index.js";
+import { loadEmbeddingModel } from "./lib/embeddingSearch.js";
+import { CONFIG } from "./lib/config.js";
+import { startSseKeepAlive } from "./lib/sseKeepAlive.js";
 
-// Version will be updated by deployment script
-const VERSION = "0.3.21";
+const VERSION = "0.3.52"; // x-release-please-version
+const variant = getVariantConfig();
 
 
 // Simple in-memory event store for resumability
@@ -67,9 +73,8 @@ function createServer() {
   };
 
   const srv = new Server({
-    name: "SAP Docs Streamable HTTP",
-    description:
-      "SAP documentation server with Streamable HTTP transport - supports SAPUI5, CAP, wdi5, SAP Community, SAP Help Portal, and ABAP Keyword Documentation integration",
+    name: variant.server.streamableName,
+    description: variant.server.streamableDescription,
     version: VERSION
   }, serverOptions);
 
@@ -83,7 +88,26 @@ async function main() {
   // Initialize search system with metadata
   BaseServerHandler.initializeMetadata();
 
-  const MCP_PORT = process.env.MCP_PORT ? parseInt(process.env.MCP_PORT, 10) : 3122;
+  // Pre-warm the ABAP Feature Matrix (fire-and-forget, never blocks startup)
+  prefetchFeatureMatrix();
+
+  // Pre-warm the UI5 Lib Diff data when the tool is enabled (fire-and-forget)
+  if (isToolEnabled("ui5LibDiff")) {
+    prefetchUi5LibDiff().catch((err: Error) =>
+      logger.warn("ui5 lib diff prefetch failed", { error: err.message })
+    );
+  }
+
+  if (CONFIG.PRELOAD_EMBEDDINGS) {
+    // Pre-load the embedding model so the first search is fast (fire-and-forget)
+    loadEmbeddingModel().catch((err: Error) =>
+      logger.warn("embedding model pre-load failed", { error: err.message })
+    );
+  }
+
+  const portEnv = process.env.PORT || process.env.MCP_PORT;
+  const MCP_PORT = portEnv ? parseInt(portEnv, 10) : variant.server.streamablePort;
+  const MCP_HOST = process.env.MCP_HOST || '127.0.0.1';
   
   // Create Express application
   const app = express();
@@ -114,7 +138,7 @@ async function main() {
       },
       documentation: "https://github.com/marianfoo/mcp-sap-docs#connect-from-your-mcp-client",
       alternatives: {
-        "Local MCP Streamable HTTP": "http://127.0.0.1:3122/mcp",
+        "Local MCP Streamable HTTP": "http://127.0.0.1:" + variant.server.streamablePort + "/mcp",
         "Public MCP Streamable HTTP": "https://mcp-sap-docs.marianzeis.de/mcp"
       }
     };
@@ -145,8 +169,14 @@ async function main() {
           method: req.method,
           transportCount: Object.keys(transports).length
         });
-      } else if (!sessionId && req.method === 'POST' && req.is('application/json') && req.body?.method === 'initialize') {
-        // New initialization request - create new transport
+      } else if (req.method === 'POST' && req.is('application/json') && req.body?.method === 'initialize') {
+        // Initialization request — create a fresh transport.
+        //
+        // We also enter this branch if `sessionId` is present but doesn't match
+        // any live transport (server restarted, session cleaned up via
+        // `onsessionclosed`, in-memory map wiped). Per MCP spec the client is
+        // permitted to re-send `initialize` to recover; the server generates a
+        // new Mcp-Session-Id and the client should adopt it.
         const cleanupTransport = (
           sessionId: string | undefined,
           trigger: "onsessionclosed" | "onclose",
@@ -199,28 +229,59 @@ async function main() {
           requestId,
           method: req.method
         });
+      } else if (req.method === 'POST' && req.is('application/json')) {
+        // Stateless one-shot transport. Reached in two cases:
+        //   1. No session ID (clients like Joule Studio that don't maintain sessions).
+        //   2. Session ID present but unknown to the server (stale session — server
+        //      restarted, container redeployed, or session was cleaned up). Without
+        //      this fallback the client gets a hard HTTP 400 and many MCP clients
+        //      (notably Cursor) won't auto-recover by re-initializing, so the user
+        //      sees "No valid session ID" errors until they manually reconnect the
+        //      MCP. Treating stale sessions as one-shot trades a tiny amount of
+        //      per-session state for restart resilience — appropriate for a public,
+        //      read-only docs/search server.
+        logger.debug('Stateless / stale-session MCP request — creating one-shot transport', {
+          requestId,
+          bodyMethod: req.body?.method,
+          hasStaleSessionId: Boolean(sessionId),
+          userAgent: req.headers['user-agent']
+        });
+
+        transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: undefined, // Stateless — no session
+        });
+
+        const server = createServer();
+        await server.connect(transport);
       } else {
-        // Invalid request - no session ID or not initialization request
+        // Invalid request — only non-POST or non-JSON requests reach this branch
+        // after the stateless-fallback above. Typical case: GET/DELETE /mcp
+        // without a live session (the MCP spec uses POST for the actual JSON-RPC
+        // traffic; GET/DELETE are only valid on an already-initialized stream).
         logger.warn('Invalid MCP request', {
           requestId,
           method: req.method,
           hasSessionId: !!sessionId,
-          isInitRequest: req.method === 'POST' && req.is('application/json') && req.body?.method === 'initialize',
+          contentType: req.headers['content-type'] || 'none',
           sessionId: sessionId || 'none',
           userAgent: req.headers['user-agent']
         });
-        
+
         res.status(400).json({
           jsonrpc: '2.0',
           error: {
             code: -32000,
-            message: 'Bad Request: No valid session ID provided or not an initialization request',
+            message: 'Bad Request: MCP requests must be POST with application/json (or GET/DELETE on a live session).',
           },
           id: null,
         });
         return;
       }
       
+      // Stop idle SSE streams from being killed after 5 min and triggering a 409 reconnect
+      // storm — see the comment on startSseKeepAlive.
+      startSseKeepAlive(res);
+
       // Handle the request with the transport
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
@@ -250,7 +311,7 @@ async function main() {
   app.get('/health', (req: Request, res: Response) => {
     res.json({
       status: 'healthy',
-      service: 'mcp-sap-docs-streamable',
+      service: variant.server.pm2StreamableName,
       version: VERSION,
       timestamp: new Date().toISOString(),
       transport: 'streamable-http',
@@ -258,8 +319,8 @@ async function main() {
     });
   });
 
-  // Start the server (bind to localhost for local-only access)
-  const server = app.listen(MCP_PORT, '127.0.0.1', (error?: Error) => {
+  // Bind host is configurable; default remains localhost unless overridden.
+  const server = app.listen(MCP_PORT, MCP_HOST, (error?: Error) => {
     if (error) {
       console.error('Failed to start server:', error);
       process.exit(1);
@@ -271,7 +332,7 @@ async function main() {
   server.keepAliveTimeout = 0;  // Disable keep-alive timeout
   server.headersTimeout = 0;    // Disable headers timeout
   
-  console.log(`📚 MCP Streamable HTTP Server listening on http://127.0.0.1:${MCP_PORT}`);
+  console.log(`📚 MCP Streamable HTTP Server listening on http://${MCP_HOST}:${MCP_PORT}`);
   console.log(`
 ==============================================
 MCP STREAMABLE HTTP SERVER

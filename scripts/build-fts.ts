@@ -2,6 +2,7 @@
 import fs from "fs";
 import path from "path";
 import Database from "better-sqlite3";
+import { getAllowedSources, getVariantName } from "../src/lib/variant.js";
 
 type Doc = {
   id: string;
@@ -28,6 +29,7 @@ type LibraryBundle = {
 const DATA_DIR = path.join(process.cwd(), "dist", "data");
 const SRC = path.join(DATA_DIR, "index.json");
 const DST = path.join(DATA_DIR, "docs.sqlite");
+const ALLOWED_LIBRARY_IDS = new Set(getAllowedSources());
 
 function libFromId(id: string): string {
   // id looks like "/sapui5/..." etc.
@@ -49,10 +51,18 @@ function main() {
   console.log(`📖 Reading index from ${SRC}...`);
   const raw = JSON.parse(fs.readFileSync(SRC, "utf8")) as Record<string, LibraryBundle>;
 
-  // Fresh DB
-  if (fs.existsSync(DST)) {
-    console.log(`🗑️  Removing existing ${DST}...`);
-    fs.unlinkSync(DST);
+  console.log("Using MCP variant " + getVariantName() + " with " + ALLOWED_LIBRARY_IDS.size + " allowed library IDs.");
+
+  // Fresh DB — remove the main file and any stale WAL/SHM auxiliaries.
+  // Leaving orphaned -shm/-wal files behind (e.g. from a crashed previous run) causes
+  // SQLite to try applying the old WAL against the newly created empty database,
+  // producing SQLITE_IOERR_SHORT_READ and aborting the build.
+  for (const suffix of ["", "-shm", "-wal"] as const) {
+    const f = DST + suffix;
+    if (fs.existsSync(f)) {
+      console.log(suffix === "" ? `🗑️  Removing existing ${DST}...` : `🗑️  Removing stale ${f}...`);
+      fs.unlinkSync(f);
+    }
   }
   
   console.log(`🏗️  Creating FTS5 database at ${DST}...`);
@@ -87,6 +97,9 @@ function main() {
   let totalDocs = 0;
   const tx = db.transaction(() => {
     for (const lib of Object.values(raw)) {
+      if (!ALLOWED_LIBRARY_IDS.has(lib.id)) {
+        continue;
+      }
       for (const d of lib.docs) {
         const libraryId = libFromId(d.id);
         const keywords = safeText(d.keywords);
@@ -131,9 +144,12 @@ function main() {
   console.log(`   📍 Location: ${DST}`);
 }
 
-// ES module equivalent of require.main === module
-import { fileURLToPath } from 'url';
-if (import.meta.url === `file://${process.argv[1]}`) {
+// ES module equivalent of require.main === module.
+// pathToFileURL makes this work on Windows too (backslashes, spaces, drive letters).
+// The naive `file://${process.argv[1]}` never matches import.meta.url on Windows,
+// silently skipping main() — which left dist/data/docs.sqlite ungenerated.
+import { pathToFileURL } from 'url';
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     main();
   } catch (error) {

@@ -5,7 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { SearchResponse, SearchResult } from "./types.js";
 import { getFTSCandidateIds, getFTSStats } from "./searchDb.js";
-import { searchCommunityBestMatch, getCommunityPostByUrl, getCommunityPostById, getCommunityPostsByIds, searchAndGetTopPosts, BestMatchHit } from "./communityBestMatch.js";
+import { searchCommunityBestMatch, getCommunityPostByUrl, getCommunityPostById, BestMatchHit } from "./communityBestMatch.js";
 
 import { 
   getDocUrlConfig, 
@@ -18,6 +18,8 @@ import {
   type DocUrlConfig 
 } from "./metadata.js";
 import { generateDocumentationUrl as generateUrl } from "./url-generation/index.js";
+import { getSapHelpContent } from "./sapHelp.js";
+import { readSourceContentSync } from "./sourceContent.js";
 
 // Use the new URL generation system
 function generateDocumentationUrl(libraryId: string, relFile: string, content: string): string | null {
@@ -27,6 +29,23 @@ function generateDocumentationUrl(libraryId: string, relFile: string, content: s
   }
 
   return generateUrl(libraryId, relFile, content, config);
+}
+
+function getSearchResultUrl(result: any): string | null {
+  if (result.url) {
+    return result.url;
+  }
+
+  const { libraryId } = parseDocumentId(result.docId);
+  const relFile = result.relFile || '';
+
+  if (!relFile) {
+    const config = getDocUrlConfig(libraryId);
+    return config?.baseUrl || null;
+  }
+
+  const sourceContent = readSourceContentSync(libraryId, relFile);
+  return generateDocumentationUrl(libraryId, relFile, sourceContent || result.docDescription || result.docTitle || '');
 }
 
 // Get the directory of this script and find the project root
@@ -53,9 +72,7 @@ if (!existsSync(path.join(PROJECT_ROOT, 'package.json'))) {
 
 const DATA_DIR = path.join(PROJECT_ROOT, "dist", "data");
 
-// Note: SAP Community search now uses HTML scraping via communityBestMatch.ts
-
-// Search SAP Community for relevant posts using HTML scraping
+// SAP Community search uses the Khoros LiQL API via communityBestMatch.ts
 async function searchSAPCommunity(query: string): Promise<SearchResult[]> {
   try {
     const hits: BestMatchHit[] = await searchCommunityBestMatch(query, {
@@ -100,7 +117,7 @@ async function getCommunityPost(postId: string): Promise<string | null> {
   try {
     // Handle both postId formats: "community-postId" and "community-url-encodedUrl"
     if (postId.startsWith('community-url-')) {
-      // Extract URL from encoded format and fall back to URL scraping
+      // Extract URL from encoded format and retrieve via LiQL API
       const encodedUrl = postId.replace('community-url-', '');
       const postUrl = decodeURIComponent(encodedUrl);
       return await getCommunityPostByUrl(postUrl, 'SAP-Docs-MCP/1.0');
@@ -139,10 +156,14 @@ function formatSearchResultEntry(result: any, queryContext: string): string {
   const score = result.score.toFixed(0);
   const description = result.docDescription.substring(0, 100);
   const contextEmoji = getContextEmoji(queryContext);
+  const resultUrl = getSearchResultUrl(result);
   
   let formatted = `${contextEmoji} **${result.docTitle}** (Score: ${score})\n`;
   formatted += `   📄 ${description}${description.length >= 100 ? '...' : ''}\n`;
   formatted += `   📂 Library: \`${libraryId}\`\n`;
+  if (resultUrl) {
+    formatted += `   🔗 ${resultUrl}\n`;
+  }
   
   if (topic) {
     formatted += `   🎯 Topic: \`${topic}\`\n`;
@@ -155,11 +176,16 @@ function formatSearchResultEntry(result: any, queryContext: string): string {
 }
 
 // Format JavaScript content for better readability in documentation context
-function formatJSDocContent(content: string, controlName: string): string {
+function formatJSDocContent(content: string, filePath: string, controlName: string): string {
   const lines = content.split('\n');
   const result: string[] = [];
+  const documentationUrl = generateDocumentationUrl('/openui5-api', filePath, content);
   
   result.push(`# ${controlName} - OpenUI5 Control API`);
+  result.push('');
+  result.push(`**Source:** OpenUI5 API Documentation`);
+  result.push(`**URL:** ${documentationUrl || 'Documentation URL not available'}`);
+  result.push(`**File:** ${filePath}`);
   result.push('');
   
   // Extract main JSDoc comment
@@ -250,10 +276,15 @@ function formatSampleContent(content: string, filePath: string, title: string): 
   const fileExt = path.extname(filePath);
   const controlName = title.split(' ')[0]; // Extract control name from title
   const fileName = path.basename(filePath);
+  const documentationUrl = generateDocumentationUrl('/openui5-samples', filePath, content);
   
   const result: string[] = [];
   
   result.push(`# ${title}`);
+  result.push('');
+  result.push(`**Source:** OpenUI5 Samples Documentation`);
+  result.push(`**URL:** ${documentationUrl || 'Documentation URL not available'}`);
+  result.push(`**File:** ${filePath}`);
   result.push('');
   
   // Add file information
@@ -1169,6 +1200,7 @@ export async function searchLibraries(query: string, fileContent?: string): Prom
             docId: doc.id,
             docTitle: doc.title,
             docDescription: doc.description,
+            relFile: doc.relFile,
             matchType,
             snippetCount: doc.snippetCount,
             source: 'docs',
@@ -1228,6 +1260,7 @@ export async function searchLibraries(query: string, fileContent?: string): Prom
             docId: doc.id,
             docTitle: doc.title,
             docDescription: doc.description,
+            relFile: doc.relFile,
             matchType: bestMatchType,
             snippetCount: doc.snippetCount,
             source: 'docs'
@@ -1368,12 +1401,13 @@ export async function searchLibraries(query: string, fileContent?: string): Prom
   return {
     results: topResults.map((r, index) => {
       const { libraryId, topic } = parseDocumentId(r.docId);
+      const resultUrl = getSearchResultUrl(r);
       return {
         library_id: libraryId,
         topic: topic,
         id: r.docId,
         title: r.docTitle,
-        url: r.url || `#${r.docId}`,
+        url: resultUrl || `#${r.docId}`,
         snippet: r.docDescription,
         score: r.score,
         metadata: {
@@ -1398,6 +1432,11 @@ export async function fetchLibraryDocumentation(
     return await getCommunityPost(libraryIdOrDocId);
   }
 
+  // Check if this is a SAP Help result ID
+  if (libraryIdOrDocId.startsWith('sap-help-')) {
+    return await getSapHelpContent(libraryIdOrDocId);
+  }
+
   const index = await loadIndex();
   
   // Check if this is a specific document ID
@@ -1417,7 +1456,7 @@ export async function fetchLibraryDocumentation(
         
         // For JavaScript API files, format the content for better readability
         if (doc.relFile && doc.relFile.endsWith('.js') && lib.id === '/openui5-api') {
-          return formatJSDocContent(content, doc.title || '');
+          return formatJSDocContent(content, doc.relFile, doc.title || '');
         }
         // For sample files, format them appropriately
         else if (lib.id === '/openui5-samples') {
@@ -1465,7 +1504,7 @@ ${content}
           
           // For JavaScript API files, format the content for better readability
           if (doc.relFile && doc.relFile.endsWith('.js') && lib.id === '/openui5-api') {
-            return formatJSDocContent(content, doc.title || '');
+            return formatJSDocContent(content, doc.relFile, doc.title || '');
           }
           // For sample files, format them appropriately
           else if (lib.id === '/openui5-samples') {
@@ -1520,7 +1559,7 @@ ${content}
         
         // For JavaScript API files, format the content for better readability
         if (doc.relFile && doc.relFile.endsWith('.js') && baseLib.id === '/openui5-api') {
-          const formattedContent = formatJSDocContent(content, doc.title || '');
+          const formattedContent = formatJSDocContent(content, doc.relFile, doc.title || '');
           parts.push(formattedContent);
         }
         // For sample files, format them appropriately
@@ -1574,7 +1613,7 @@ ${content}
         
         // Format the content appropriately based on library type
         if (doc.relFile && doc.relFile.endsWith('.js') && lib.id === '/openui5-api') {
-          return formatJSDocContent(content, doc.title || '');
+          return formatJSDocContent(content, doc.relFile, doc.title || '');
         } else if (lib.id === '/openui5-samples') {
           return formatSampleContent(content, doc.relFile, doc.title || '');
         } else if (getDocUrlConfig(lib.id)) {
@@ -1619,7 +1658,7 @@ ${content}
         const content = await fs.readFile(abs, "utf8");
         
         if (doc.relFile && doc.relFile.endsWith('.js') && lib.id === '/openui5-api') {
-          const formattedContent = formatJSDocContent(content, doc.title || '');
+          const formattedContent = formatJSDocContent(content, doc.relFile, doc.title || '');
           parts.push(formattedContent);
         } else if (lib.id === '/openui5-samples') {
           const formattedContent = formatSampleContent(content, doc.relFile, doc.title || '');
@@ -1666,7 +1705,7 @@ ${content}
     
     // For JavaScript API files, format the content for better readability
     if (doc.relFile && doc.relFile.endsWith('.js') && lib.id === '/openui5-api') {
-      const formattedContent = formatJSDocContent(content, doc.title || '');
+      const formattedContent = formatJSDocContent(content, doc.relFile, doc.title || '');
       parts.push(formattedContent);
     }
     // For sample files, format them appropriately
@@ -1838,7 +1877,7 @@ export async function readDocumentationResource(uri: string) {
     // Format files for better readability
     let formattedContent = content;
     if (doc.relFile && doc.relFile.endsWith('.js') && libraryId === '/openui5-api') {
-      formattedContent = formatJSDocContent(content, doc.title || '');
+      formattedContent = formatJSDocContent(content, doc.relFile, doc.title || '');
     } else if (libraryId === '/openui5-samples') {
       formattedContent = formatSampleContent(content, doc.relFile, doc.title || '');
     } else if (getDocUrlConfig(libraryId)) {
@@ -1870,49 +1909,26 @@ ${content}
   }
 }
 
-// Export the community search function for use as a separate tool
-export async function searchCommunity(query: string): Promise<SearchResponse> {
+// Export the community search function for use as a separate tool.
+// Returns up to k results with snippets. Use fetch(id="community-...") for full content.
+export async function searchCommunity(query: string, minKudos = 1, k = 30): Promise<SearchResponse> {
   try {
-    // Use the convenience function to search and get top 3 posts with full content
-    const result = await searchAndGetTopPosts(query, 3, {
+    const allResults = await searchCommunityBestMatch(query, {
       includeBlogs: true,
+      limit: k,
+      minKudos,
       userAgent: 'SAP-Docs-MCP/1.0'
     });
-    
-    if (result.search.length === 0) {
+
+    if (allResults.length === 0) {
       return { 
         results: [], 
         error: `No SAP Community posts found for "${query}". Try different keywords or check your connection.` 
       };
     }
 
-    // Format the results with full post content
-    let response = `Found ${result.search.length} SAP Community posts for "${query}" with full content:\n\n`;
-    response += `🌐 **SAP Community Posts with Full Content:**\n\n`;
-
-    for (const searchResult of result.search) {
-      const postContent = result.posts[searchResult.postId || ''];
-      
-      if (postContent) {
-        // Add the full post content
-        response += postContent + '\n\n';
-        response += `---\n\n`;
-      } else {
-        // Fallback to search result info if full content not available
-        const postDate = searchResult.published || 'Unknown';
-        response += `### **${searchResult.title}**\n`;
-        response += `**Posted:** ${postDate}\n`;
-        response += `**Description:** ${searchResult.snippet || 'No description available'}\n`;
-        response += `**URL:** ${searchResult.url}\n`;
-        response += `**ID:** \`community-${searchResult.postId}\`\n\n`;
-        response += `---\n\n`;
-      }
-    }
-
-    response += `💡 **Note:** These results include the full content from ${Object.keys(result.posts).length} SAP Community posts, representing real-world developer experiences and solutions.`;
-
     return { 
-      results: result.search.map((searchResult, index) => ({
+      results: allResults.map((searchResult, index) => ({
         library_id: `community-${searchResult.postId || index}`,
         topic: '',
         id: `community-${searchResult.postId || index}`,
@@ -1937,4 +1953,4 @@ export async function searchCommunity(query: string): Promise<SearchResponse> {
       error: `Error searching SAP Community: ${error?.message || 'Unknown error'}. Please try again later.` 
     };
   }
-} 
+}

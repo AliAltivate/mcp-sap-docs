@@ -4,10 +4,16 @@ import { fileURLToPath } from "url";
 import { dirname, join, resolve } from "path";
 import { execSync } from "child_process";
 import { searchLibraries } from "./lib/localDocs.js";
-import { search } from "./lib/search.js";
+import { normalizeUnifiedSearchOptions, search, type UnifiedSearchOptions } from "./lib/search.js";
 import { CONFIG } from "./lib/config.js";
-import { loadMetadata, getDocUrlConfig } from "./lib/metadata.js";
+import { getDocUrlConfig } from "./lib/metadata.js";
 import { generateDocumentationUrl, formatSearchResult } from "./lib/url-generation/index.js";
+import { getAllowedSubmodulePaths, getVariantConfig, isToolEnabled } from "./lib/variant.js";
+import { BaseServerHandler } from "./lib/BaseServerHandler.js";
+import { prefetchFeatureMatrix } from "./lib/softwareHeroes/abapFeatureMatrix.js";
+import { prefetchReleasedObjects } from "./lib/sapReleasedObjects/index.js";
+import { prefetchUi5LibDiff } from "./lib/ui5LibDiff/index.js";
+import { loadEmbeddingModel } from "./lib/embeddingSearch.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -21,6 +27,7 @@ try {
   console.warn("Could not read package.json:", error instanceof Error ? error.message : "Unknown error");
 }
 const buildTimestamp = new Date().toISOString();
+const variant = getVariantConfig();
 
 // ---- helpers ----------------------------------------------------------------
 function safeExec(cmd: string, cwd?: string) {
@@ -79,12 +86,10 @@ function readGitMeta(repoPath: string) {
 }
 
 // Format results to be MCP-tool compatible, keep legacy formatting
-async function handleMCPRequest(content: string) {
+async function handleMCPRequest(content: string, options: UnifiedSearchOptions) {
   try {
     // Use simple BM25 search with centralized config
-    const results = await search(content, { 
-      k: CONFIG.RETURN_K 
-    });
+    const results = await search(content, options);
     
     if (results.length === 0) {
       return {
@@ -160,24 +165,13 @@ const server = createServer(async (req, res) => {
 
     // docs/search status
     const sourcesRoot = join(__dirname, "../../sources");
-    const knownSources = [
-      "sapui5-docs",
-      "cap-docs",
-      "openui5",
-      "wdi5",
-      "ui5-tooling",
-      "cloud-mta-build-tool",
-      "ui5-webcomponents",
-      "cloud-sdk",
-      "cloud-sdk-ai"
-    ];
+    const knownSources = getAllowedSubmodulePaths().map((entry) => entry.replace(/^sources\//, ""));
     const presentSources = existsSync(sourcesRoot)
       ? readdirSync(sourcesRoot, { withFileTypes: true })
           .filter((e) => e.isDirectory())
           .map((e) => e.name)
       : [];
 
-    const toCheck = knownSources.filter((s) => presentSources.includes(s));
     const resources: Record<string, any> = {};
     let totalResources = 0;
 
@@ -254,7 +248,7 @@ const server = createServer(async (req, res) => {
         nodeVersion: process.version,
         platform: process.platform,
         pid: process.pid,
-        port: Number(process.env.PORT || 3001),
+        port: Number(process.env.PORT || variant.server.httpStatusPort),
         bind: "127.0.0.1",
       },
     };
@@ -288,13 +282,32 @@ const server = createServer(async (req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk.toString()));
     req.on("end", async () => {
+      let parsed: unknown;
       try {
-        const mcpRequest: { role: string; content: string } = JSON.parse(body);
-        const response = await handleMCPRequest(mcpRequest.content);
-        return json(res, 200, response);
+        parsed = JSON.parse(body);
       } catch {
         return json(res, 400, { error: "Invalid JSON" });
       }
+
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return json(res, 400, { error: "Request body must be a JSON object" });
+      }
+
+      const mcpRequest = parsed as { content?: unknown; options?: unknown };
+      if (typeof mcpRequest.content !== "string" || mcpRequest.content.trim().length === 0) {
+        return json(res, 400, { error: "Missing 'content' field in request body" });
+      }
+
+      let options: UnifiedSearchOptions;
+      try {
+        options = normalizeUnifiedSearchOptions(mcpRequest.options);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "invalid options";
+        return json(res, 400, { error: `Invalid 'options': ${message}` });
+      }
+
+      const response = await handleMCPRequest(mcpRequest.content, options);
+      return json(res, 200, response);
     });
     return;
   }
@@ -303,19 +316,29 @@ const server = createServer(async (req, res) => {
   return json(res, 404, { error: "Not Found", path: req.url, method: req.method });
 });
 
-// Initialize search system with metadata
+// Initialize search system with metadata and start server
 (async () => {
-  console.log('🔧 Initializing BM25 search system...');
-  try {
-    loadMetadata();
-    console.log('✅ Search system ready with metadata');
-  } catch (error) {
-    console.warn('⚠️ Metadata loading failed, using defaults');
-    console.log('✅ Search system ready');
+  BaseServerHandler.initializeMetadata();
+
+  // Pre-warm the ABAP Feature Matrix (fire-and-forget, never blocks startup)
+  prefetchFeatureMatrix();
+  // Pre-load SAP Released Objects data (fire-and-forget, never blocks startup)
+  prefetchReleasedObjects();
+  // Pre-warm the UI5 Lib Diff data when the tool is enabled (fire-and-forget)
+  if (isToolEnabled("ui5LibDiff")) {
+    prefetchUi5LibDiff().catch((err: Error) =>
+      console.warn("ui5 lib diff prefetch failed:", err.message)
+    );
   }
-  
+  if (CONFIG.PRELOAD_EMBEDDINGS) {
+    // Pre-load the embedding model so the first search is fast (fire-and-forget)
+    loadEmbeddingModel().catch((err: Error) =>
+      console.warn("embedding model pre-load failed:", err.message)
+    );
+  }
+
   // Start server
-  const PORT = Number(process.env.PORT || 3001);
+  const PORT = Number(process.env.PORT || variant.server.httpStatusPort);
   // Bind to 127.0.0.1 to keep local-only
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`📚 HTTP server running on http://127.0.0.1:${PORT} (status: /status, health: /healthz, ready: /readyz)`);

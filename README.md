@@ -1,285 +1,16 @@
-# SAP Documentation MCP Server
+# MCP SAP Docs (Upstream)
 
-A fast, lightweight MCP server that provides unified access to official SAP documentation (SAPUI5, CAP, OpenUI5 APIs & samples, wdi5) using efficient BM25 full-text search.
-Use it remotely (hosted URL) or run it locally.
+An MCP server that gives AI assistants (Claude, Cursor, ChatGPT, etc.) access to SAP documentation through a unified search and fetch interface. It combines a local full-text + semantic index over git-cloned SAP docs with optional live queries to SAP Help, SAP Community, and Software Heroes — all exposed as MCP tools.
 
-**Public server (MCP Streamable HTTP)**: https://mcp-sap-docs.marianzeis.de/mcp  
-**Local Streamable HTTP (default: 3122, configurable via MCP_PORT)**: http://127.0.0.1:3122/mcp  
-**Local HTTP status**: http://127.0.0.1:3001/status  
+## Install
 
----
+[![Add to Werkbank][werkbank-badge]][werkbank-install]
 
-## Quick start
-
-<details>
-<summary><b>Use the hosted server (recommended)</b></summary>
-
-Point your MCP client to the Streamable HTTP URL:
-
-```
-https://mcp-sap-docs.marianzeis.de/mcp
-```
-
-Verify from a shell:
-
-```bash
-# Should return JSON with api_last_activity
-curl -sS https://mcp-sap-docs.marianzeis.de/status | jq .
-
-# Should return HTTP 410 with migration info (SSE endpoint deprecated)
-curl -i https://mcp-sap-docs.marianzeis.de/sse
-```
-
-</details>
-
-<details>
-<summary><b>Run it locally (STDIO + local HTTP status + Streamable HTTP)</b></summary>
-
-```bash
-# From repo root
-npm ci
-./setup.sh # execute this script to clone the github documentation submodules
-npm run build
-
-# Start the MCP server (STDIO)
-node dist/src/server.js
-
-# OR start the Streamable HTTP server
-npm run start:streamable
-```
-
-**Local health checks**
-
-```bash
-# HTTP server
-curl -sS http://127.0.0.1:3001/status | jq .
-
-# Streamable HTTP server (local & deployment default)
-curl -sS http://127.0.0.1:3122/health | jq .
-```
-
-</details>
-
----
-
-## What you get
-
-### 🔍 **Unified Documentation Search**
-- **search** – Search across all official SAP documentation sources with intelligent filtering
-- **fetch** – Retrieve complete documents/snippets with smart formatting
-
-### 🌐 **Community & Help Portal**  
-- **sap_community_search** – Real-time SAP Community posts with full content of top 3 results (intelligently truncated to 75k chars if needed)
-- **sap_help_search** – Comprehensive search across SAP Help Portal documentation  
-- **sap_help_get** – Retrieve complete SAP Help pages with metadata (intelligently truncated to 75k chars if needed)
-
----
-
-## Connect from your MCP client
-
-✅ **Remote URL**: use the public MCP Streamable HTTP endpoint  
-✅ **Local/STDIO**: run `node dist/src/server.js` and point the client to a command + args  
-✅ **Local/Streamable HTTP**: run `npm run start:streamable` and point the client to `http://127.0.0.1:3122/mcp`
-
-Below are copy-paste setups for popular clients. Each block has remote, local, and streamable HTTP options.
-
----
-
-## Claude (Desktop / Web "Connectors")
-
-<details>
-<summary><b>Remote (recommended) — add a custom connector</b></summary>
-
-1. Open Claude Settings → Connectors → Add custom connector
-2. Paste the URL:
-
-```
-https://mcp-sap-docs.marianzeis.de/mcp
-```
-
-3. Save; Claude will use the MCP Streamable HTTP protocol for communication.
-
-**Docs**: Model Context Protocol ["Connect to Remote MCP Servers"](https://modelcontextprotocol.info/docs/clients/) (shows how Claude connects to MCP servers).
-
-</details>
-
-<details>
-<summary><b>Local (STDIO) — add a local MCP server</b></summary>
-
-Point Claude to the command and args:
-
-```
-command: node
-args: ["<absolute-path-to-your-repo>/dist/src/server.js"]
-```
-
-Claude's [user quickstart](https://modelcontextprotocol.io/docs/tutorials/use-remote-mcp-server) shows how to add local servers by specifying a command/args pair.
-
-</details>
-
-<details>
-<summary><b>Local (Streamable HTTP) — latest MCP protocol</b></summary>
-
-For the latest MCP protocol (2025-03-26) with Streamable HTTP support:
-
-1. Start the streamable HTTP server:
-```bash
-npm run start:streamable
-```
-
-2. Add a custom connector with the URL:
-```
-http://127.0.0.1:3122/mcp
-```
-
-This provides better performance and supports the latest MCP features including session management and resumability.
-
-</details>
-
----
-
-## Cursor
-
-<details>
-<summary><b>Remote (MCP Streamable HTTP)</b></summary>
-
-Create or edit `~/.cursor/mcp.json`:
+Or add it to any MCP client that supports streamable HTTP:
 
 ```json
 {
   "mcpServers": {
-    "sap-docs-remote": {
-      "url": "https://mcp-sap-docs.marianzeis.de/mcp"
-    }
-  }
-}
-```
-
-</details>
-
-<details>
-<summary><b>Local (STDIO)</b></summary>
-
-`~/.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "sap-docs": {
-      "command": "node",
-      "args": ["/absolute/path/to/dist/src/server.js"]
-    }
-  }
-}
-```
-
-
-</details>
-
----
-
-## Eclipse (GitHub Copilot)
-
-Eclipse users can integrate the SAP Docs MCP server with GitHub Copilot for seamless access to SAP development documentation.
-
-
-
-<details>
-<summary><b>Remote (recommended) — hosted server</b></summary>
-
-### Prerequisites
-- **Eclipse Version**: 2024-09 or higher
-- **GitHub Copilot Extension**: Latest version from Eclipse Marketplace
-- **GitHub Account**: With Copilot access
-- **Note**: Full ABAP ADT integration is not yet supported
-
-### Configuration Steps
-
-1. **Install GitHub Copilot Extension**
-   - Download from [Eclipse Marketplace](https://marketplace.eclipse.org/content/github-copilot)
-   - Follow the installation instructions
-
-2. **Open MCP Configuration**
-   - Open the Copilot chat by pressing <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>I</kbd>
-   - In the chat area click on the "Configure Tools..." icon
-
-3. **Add SAP Docs MCP Server**
-   Add the following to the "Server Configurations" and click on "Apply"
-   ```json
-   {
-     "servers": {
-       "SAPDocs": {
-         "type": "http",
-         "url": "https://mcp-sap-docs.marianzeis.de/mcp"
-       }
-     }
-   }
-   ```
-
-4. **Verify Configuration**
-   - After clicking "Apply" the server should appear in your MCP servers list
-   - Status should show as "Connected" when active
-
-### Using SAP Docs in Eclipse
-
-Once configured, you can use Copilot Chat in Eclipse with enhanced SAP documentation:
-
-**Example queries:**
-```
-How do I implement a Wizard control in UI5?
-What is the syntax for inline declarations in ABAP 7.58?
-Show me best practices for RAP development
-Find wdi5 testing examples for OData services
-```
-
-**Available Tools:**
-- `search` - **Unified search** for all SAP development (UI5, CAP, ABAP, testing) with intelligent ABAP version filtering
-- `fetch` - Retrieve complete documentation for any source
-- `sap_community_search` - SAP Community integration  
-- `sap_help_search` - SAP Help Portal access
-
-</details>
-
-<details>
-<summary><b>Local setup — for offline use</b></summary>
-
-### Local MCP Server Configuration
-
-```json
-{
-  "name": "SAP Docs MCP (Local)",
-  "description": "Local SAP documentation server",
-  "command": "npm", 
-  "args": ["start"],
-  "cwd": "/absolute/path/to/your/sap-docs-mcp",
-  "env": {
-    "NODE_ENV": "production"
-  }
-}
-```
-
-**Prerequisites for local setup:**
-1. Clone and build this repository locally
-2. Run `npm run setup` to initialize all documentation sources
-3. Ensure the server starts correctly with `npm start`
-
-</details>
-
----
-
-## VS Code (GitHub Copilot Chat)
-
-<details>
-<summary><b>Remote (recommended) — no setup required</b></summary>
-
-**Prerequisites**: VS Code 1.102+ with MCP support enabled (enabled by default).
-
-### Quick Setup
-Create `.vscode/mcp.json` in your workspace:
-
-```json
-{
-  "servers": {
     "sap-docs": {
       "type": "http",
       "url": "https://mcp-sap-docs.marianzeis.de/mcp"
@@ -288,386 +19,343 @@ Create `.vscode/mcp.json` in your workspace:
 }
 ```
 
+No API key or login required — the server is public and read-only.
 
-### Using the Remote Server
-1. Save the `.vscode/mcp.json` file in your workspace
-2. VS Code will automatically detect and start the MCP server
-3. Open Chat view and select **Agent mode**
-4. Click **Tools** button to see available SAP documentation tools
-5. Ask questions like "How do I implement authentication in SAPUI5?"
+## Public Hosted Endpoint
 
-**Benefits**: 
-- ✅ No local installation required
-- ✅ Always up-to-date documentation  
-- ✅ Automatic updates and maintenance
-- ✅ Works across all your projects
+> **Ready to use — no setup required**
+>
+> | Variant | URL |
+> |---------|-----|
+> | SAP Docs | `http://mcp-sap-docs.marianzeis.de/mcp` |
+> | ABAP | `https://mcp-abap.marianzeis.de/mcp` |
 
-**Note**: You'll be prompted to trust the remote MCP server when connecting for the first time.
+## Variants
 
-</details>
+`mcp-sap-docs` is the upstream repository for two MCP server variants that share one codebase and differ by configuration (`MCP_VARIANT` / `.mcp-variant`):
 
-<details>
-<summary><b>Local setup — for offline use</b></summary>
+| Variant | Scope | Extra tools |
+|---------|-------|-------------|
+| `sap-docs` | Broad SAP docs: UI5, CAP, Cloud SDK, ABAP, BTP, AI, Terraform | Discovery Center tools |
+| `abap` | ABAP-focused: ABAP keyword docs, RAP, cheat sheets, style guides | `abap_lint` |
 
-### Local STDIO Server
+## Documentation Sources
+
+### Offline sources (local index, always available)
+
+| Source | Description |
+|--------|-------------|
+| `abap-docs-standard` | Official ABAP Keyword Documentation — on-premise / full syntax |
+| `abap-docs-cloud` | Official ABAP Keyword Documentation — ABAP Cloud / BTP (restricted syntax) |
+| `abap-cheat-sheets` | Practical ABAP/RAP code snippets and examples |
+| `abap-fiori-showcase` | Annotation-driven RAP + OData V4 + Fiori Elements feature showcase |
+| `abap-platform-rap-opensap` | openSAP "Building Apps with RAP" course samples |
+| `cloud-abap-rap` | ABAP Cloud + RAP example projects |
+| `abap-platform-reuse-services` | RAP reuse services examples (number ranges, mail, Adobe Forms, …) |
+| `sap-styleguides` | SAP Clean ABAP Style Guide and best practices |
+| `dsag-abap-leitfaden` | DSAG ABAP Leitfaden (German) development guidelines |
+| `btp-cloud-platform` | SAP BTP concepts, development, security, administration |
+| `sap-artificial-intelligence` | SAP AI Core and SAP AI Launchpad documentation |
+| `ui5` | SAPUI5 / OpenUI5 framework documentation |
+| `cap` | SAP Cloud Application Programming Model (CAP) documentation |
+| `cloud-sdk` | SAP Cloud SDK documentation |
+| `terraform-provider-btp` | SAP Terraform Provider for BTP — resources and data sources |
+| `architecture-center` | SAP Architecture Center reference architectures and guidance |
+| `wdi5` | wdi5 (WebdriverIO + UI5) testing framework documentation |
+
+### Online sources (live queries, enabled by default)
+
+| Source | Description |
+|--------|-------------|
+| SAP Help Portal | Official SAP product documentation (broad scope) |
+| SAP Community | Community blogs, Q&A, and troubleshooting posts |
+| Software Heroes | ABAP/RAP articles and tutorials (EN + DE, deduplicated) |
+
+## Available Tools
+
+### Shared tools (both variants)
+
+| Tool | Description |
+|------|-------------|
+| `search` | Unified hybrid search (BM25 + semantic) across offline docs and optional online sources. Supports `query`, `k`, `includeOnline`, `includeSamples`, `abapFlavor`, `sources` parameters. |
+| `fetch` | Retrieve full document content by ID returned from `search`. |
+| `abap_feature_matrix` | Check ABAP feature availability across SAP releases (7.40–LATEST) using the [Software Heroes feature matrix](https://software-heroes.com/en/abap-feature-matrix). |
+| `sap_community_search` | Dedicated SAP Community search via the Khoros LiQL API — returns full content of top posts. Use when `search` results are insufficient for specific errors or workarounds. |
+| `sap_search_objects` | Search SAP released objects (classes, interfaces, tables, CDS views, …) by name/component/type from the official [SAP/abap-atc-cr-cv-s4hc](https://github.com/SAP/abap-atc-cr-cv-s4hc) release state repo. Useful for clean core compliance discovery. |
+| `sap_get_object_details` | Full release state details for a specific SAP object including clean core level (A/B/C/D), successor objects, and optional compliance verdict. |
+
+### `sap-docs` variant only
+
+| Tool | Description |
+|------|-------------|
+| `sap_discovery_center_search` | Search the SAP Discovery Center service catalog for BTP services by keyword, category, or license model. |
+| `sap_discovery_center_service` | Get comprehensive BTP service details: pricing plans, product roadmap, documentation links, and key features. Accepts a service UUID or name. |
+| `ui5_version_diff` | List all matching FEATURE / FIX / DEPRECATED changes and SAPUI5 What's New entries for a version or range from a local all-changes bundle (`dist/data/ui5-lib-diff/all-changes.json`). `npm run setup` refreshes it automatically; use `npm run download:ui5-lib-diff` during setup/rebuild for a manual refresh. Pair with the [`ui5-version-upgrade` skill](.claude/skills/ui5-version-upgrade/SKILL.md) and `@ui5/mcp-server` for a full upgrade workflow. |
+
+### `abap` variant only
+
+| Tool | Description |
+|------|-------------|
+| `abap_lint` | Run static code analysis on ABAP source code using abaplint. Auto-detects file type from code patterns. Returns findings with line numbers, severity, and rule keys. |
+
+## Architecture Overview
+
+- Upstream source of truth: `mcp-sap-docs`
+- One-way sync target: `abap-mcp-server`
+- Search uses **Hybrid BM25 + Semantic (embedding)** fusion via Reciprocal Rank Fusion (RRF)
+- Embeddings model: `Xenova/all-MiniLM-L6-v2` (~90 MB, cached in `dist/models/`)
+
+## Variant Selection
+
+Resolution order:
+
+1. `MCP_VARIANT` environment variable
+2. `.mcp-variant` file in repo root
+3. fallback: `sap-docs`
+
+Examples:
+
+```bash
+# Run as full sap-docs profile
+MCP_VARIANT=sap-docs npm run setup
+MCP_VARIANT=sap-docs npm run build
+MCP_VARIANT=sap-docs npm run start:streamable
+
+# Run as ABAP profile
+MCP_VARIANT=abap npm run setup
+MCP_VARIANT=abap npm run build
+MCP_VARIANT=abap npm run start:streamable
+```
+
+## Search Behavior
+
+`search` performs fused retrieval over:
+
+- Offline FTS index (local submodule content)
+- Optional online sources (`includeOnline=true`):
+  - SAP Help
+  - SAP Community
+  - Software Heroes content search (EN/DE merge + dedupe)
+
+Ranking and filtering highlights:
+
+- **Hybrid BM25 + Semantic (embedding) search** — keyword and meaning, fused via RRF
+- Reciprocal Rank Fusion (RRF) across offline and online sources
+- Source-level boosts from metadata
+- `includeSamples` can remove sample-heavy sources
+- `abapFlavor` (`standard` / `cloud` / `auto`) filters official ABAP docs libraries while keeping non-ABAP sources
+- `sources` can restrict offline libraries explicitly
+
+## Hybrid Search
+
+The offline search combines BM25 (FTS5 keyword matching) with semantic similarity
+(dense embeddings via `Xenova/all-MiniLM-L6-v2`). This allows natural-language and
+paraphrase queries to find relevant docs even when the exact keywords are missing.
+
+Example: _"how to check if a user has permission"_ finds `AUTHORITY-CHECK` docs.
+
+Embeddings are pre-computed at build time and stored in `docs.sqlite`.
+The model (~90 MB) is cached in `dist/models/` (gitignored, in-project).
+
+See [docs/HYBRID-SEARCH.md](docs/HYBRID-SEARCH.md) for full details, size impact, and tuning.
+
+## Offline-Only Mode
+
+`search` includes online sources by default. To run offline-only, use:
+
+- local index/submodules only (`npm run setup` + `npm run build`)
+- `includeOnline=false` in each `search` request
+
+Example `search` request body:
+
 ```json
 {
-  "servers": {
-    "sap-docs-local": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["<absolute-path>/dist/src/server.js"]
-    }
-  }
+  "query": "RAP draft",
+  "k": 8,
+  "includeOnline": false
 }
 ```
 
-### Local HTTP Server
-```json
-{
-  "servers": {
-    "sap-docs-http": {
-      "type": "http", 
-      "url": "http://127.0.0.1:3122/mcp"
-    }
-  }
-}
-```
-(Start local server with `npm run start:streamable` first)
+### Docker (offline-only)
 
-### Alternative Setup Methods
-- **Command Palette**: Run `MCP: Add Server` → choose server type → provide details → select scope
-- **User Configuration**: Run `MCP: Open User Configuration` for global setup across all workspaces
-
-See Microsoft's ["Use MCP servers in VS Code"](https://code.visualstudio.com/docs/copilot/chat/mcp-servers) for complete documentation.
-
-</details>
-
-
----
-
-## Raycast
-
-<details>
-<summary><b>Remote (MCP Streamable HTTP)</b></summary>
-
-Open Raycast → Open Command "Manage Servers (MCP) → Import following JSON
-
-```json
-{
-  "mcpServers": {
-    "sap-docs": {
-      "command": "npx",
-      "args": ["mcp-remote@latest", "https://mcp-sap-docs.marianzeis.de/mcp"]
-    }
-  }
-}
-```
-
-</details>
-
-<details>
-<summary><b>Local (STDIO)</b></summary>
-
-Open Raycast → Open Command "Manage Servers (MCP) → Import following JSON
-
-```json
-{
-  "mcpServers": {
-    "sap-docs": {
-      "command": "node",
-      "args": ["/absolute/path/to/dist/src/server.js"]
-    }
-  }
-}
-```
-
-</details>
-
-Raycast by default asks to confirm each usage of an MCP tool. You can enable automatic confirmation:
-
-Open Raycast → Raycast Settings → AI → Model Context Protocol → Check "Automatically confirm all tool calls"
-
----
-
-## Features
-
-### 🔍 Advanced Search Capabilities
-- **Unified search** across all official SAP documentation with intelligent ABAP version filtering
-- **BM25 full-text search** with SQLite FTS5 for fast, relevant results (~15ms average query time)
-- **Context-aware scoring** with automatic stopword filtering and phrase detection
-- **Version-specific filtering** - shows latest ABAP by default, specific versions only when requested
-
-### 🌐 Real-time External Integration
-- **SAP Community**: Full content retrieval using "Best Match" algorithm with engagement metrics
-- **SAP Help Portal**: Direct API access to all SAP product documentation (S/4HANA, BTP, Analytics Cloud)
-- **Efficient processing**: Batch content retrieval and intelligent caching for fast response times
-
-### 💡 Smart Features
-- **Automatic content enhancement**: Code highlighting and sample categorization
-- **Intelligent ranking**: Context-aware scoring with source-specific weighting
-- **Performance optimized**: Lightweight SQLite FTS5 with no external ML dependencies
-
----
-
-## What's Included
-
-This MCP server provides unified access to **comprehensive SAP development documentation** across multiple product areas. All sources are searched simultaneously through the `search` tool, with intelligent filtering and ranking.
-
-### 📊 Documentation Coverage Overview
-
-| Source Category | Sources | File Count | Description |
-|-----------------|---------|------------|-------------|
-| **ABAP Development** | 4 sources | 40,800+ files | Official ABAP keyword docs (8 versions), cheat sheets, Fiori showcase, community guidelines |
-| **UI5 Development** | 6 sources | 12,000+ files | SAPUI5 docs, OpenUI5 APIs/samples, TypeScript, tooling, web components, custom controls |
-| **CAP Development** | 2 sources | 250+ files | Cloud Application Programming model docs and Fiori Elements showcase |
-| **Cloud & Deployment** | 3 sources | 500+ files | SAP Cloud SDK (JS/Java), Cloud SDK for AI, Cloud MTA Build Tool |
-| **Testing & Quality** | 2 sources | 260+ files | wdi5 E2E testing framework, SAP style guides |
-
-### 🔍 ABAP Development Sources
-- **Official ABAP Keyword Documentation** (`/abap-docs`) - **40,761+ curated ABAP files** across 8 versions (7.52-7.58 + latest) with intelligent version filtering  
-  📁 **GitHub**: [marianfoo/abap-docs](https://github.com/marianfoo/abap-docs)
-- **ABAP Cheat Sheets** (`/abap-cheat-sheets`) - 32 comprehensive cheat sheets covering core ABAP concepts, SQL, OOP, RAP, and more  
-  📁 **GitHub**: [SAP-samples/abap-cheat-sheets](https://github.com/SAP-samples/abap-cheat-sheets)
-- **ABAP RAP Fiori Elements Showcase** (`/abap-fiori-showcase`) - Complete annotation reference for ABAP RESTful Application Programming (RAP)  
-  📁 **GitHub**: [SAP-samples/abap-platform-fiori-feature-showcase](https://github.com/SAP-samples/abap-platform-fiori-feature-showcase)
-- **DSAG ABAP Guidelines** (`/dsag-abap-leitfaden`) - German ABAP community best practices and development standards  
-  📁 **GitHub**: [1DSAG/ABAP-Leitfaden](https://github.com/1DSAG/ABAP-Leitfaden)
-
-### 🎨 UI5 Development Sources
-- **SAPUI5 Documentation** (`/sapui5-docs`) - **1,485+ files** - Complete official developer guide, controls, and best practices  
-  📁 **GitHub**: [SAP-docs/sapui5](https://github.com/SAP-docs/sapui5)
-- **OpenUI5 Framework** (`/openui5`) - **20,000+ files** - Complete OpenUI5 source including 500+ control APIs with detailed JSDoc and 2,000+ working examples from demokit samples  
-  📁 **GitHub**: [SAP/openui5](https://github.com/SAP/openui5)
-- **UI5 TypeScript Integration** (`/ui5-typescript`) - Official TypeScript setup guides, type definitions, and migration documentation  
-  📁 **GitHub**: [UI5/typescript](https://github.com/UI5/typescript)
-- **UI5 Tooling** (`/ui5-tooling`) - Complete UI5 Tooling documentation for project setup, build, and development workflows  
-  📁 **GitHub**: [SAP/ui5-tooling](https://github.com/SAP/ui5-tooling)
-- **UI5 Web Components** (`/ui5-webcomponents`) - **4,500+ files** - Comprehensive web components documentation, APIs, and implementation examples  
-  📁 **GitHub**: [SAP/ui5-webcomponents](https://github.com/SAP/ui5-webcomponents)
-- **UI5 Custom Controls** (`/ui5-cc-spreadsheetimporter`) - Spreadsheet importer and other community custom control documentation  
-  📁 **GitHub**: [spreadsheetimporter/ui5-cc-spreadsheetimporter](https://github.com/spreadsheetimporter/ui5-cc-spreadsheetimporter)
-
-### ☁️ CAP Development Sources  
-- **CAP Documentation** (`/cap-docs`) - **195+ files** - Complete Cloud Application Programming model documentation for Node.js and Java  
-  📁 **GitHub**: [cap-js/docs](https://github.com/cap-js/docs)
-- **CAP Fiori Elements Showcase** (`/cap-fiori-showcase`) - Comprehensive annotation reference and examples for CAP-based Fiori Elements applications  
-  📁 **GitHub**: [SAP-samples/fiori-elements-feature-showcase](https://github.com/SAP-samples/fiori-elements-feature-showcase)
-
-### 🚀 Cloud & Deployment Sources
-- **SAP Cloud SDK for JavaScript** (`/cloud-sdk`) - Complete SDK documentation, tutorials, and API references for JavaScript/TypeScript  
-  📁 **GitHub**: [SAP/cloud-sdk](https://github.com/SAP/cloud-sdk)
-- **SAP Cloud SDK for Java** (`/cloud-sdk`) - Comprehensive Java SDK documentation and integration guides  
-  📁 **GitHub**: [SAP/cloud-sdk](https://github.com/SAP/cloud-sdk)
-- **SAP Cloud SDK for AI** (`/cloud-sdk-ai`) - Latest AI capabilities integration documentation for both JavaScript and Java  
-  📁 **GitHub**: [SAP/ai-sdk](https://github.com/SAP/ai-sdk)
-- **Cloud MTA Build Tool** (`/cloud-mta-build-tool`) - Complete documentation for Multi-Target Application development and deployment  
-  📁 **GitHub**: [SAP/cloud-mta-build-tool](https://github.com/SAP/cloud-mta-build-tool)
-
-### ✅ Testing & Quality Sources
-- **wdi5 Testing Framework** (`/wdi5`) - **225+ files** - End-to-end testing documentation, setup guides, and real-world examples  
-  📁 **GitHub**: [ui5-community/wdi5](https://github.com/ui5-community/wdi5)
-- **SAP Style Guides** (`/sap-styleguides`) - Official SAP coding standards, clean code practices, and development guidelines  
-  📁 **GitHub**: [SAP/styleguides](https://github.com/SAP/styleguides)
-
----
-
-## Example Prompts
-
-Try these with any connected MCP client to explore the comprehensive documentation:
-
-### 🔍 ABAP Development Queries
-**ABAP Keyword Documentation (8 versions with intelligent filtering):**
-- "What is the syntax for inline declarations in ABAP 7.58?"
-- "How do I use SELECT statements with internal tables in ABAP 7.57?"
-- "Show me exception handling with TRY-CATCH in modern ABAP"
-- "What are constructor expressions for VALUE and CORRESPONDING?"
-- "How do I implement ABAP Unit tests with test doubles?"
-
-**ABAP Best Practices & Guidelines:**
-- "What is Clean ABAP and how do I follow the style guide?"
-- "Show me ABAP cheat sheet for internal tables operations"
-- "Find DSAG ABAP guidelines for object-oriented programming"
-- "How to implement RAP with EML in ABAP for Cloud?"
-
-### 🎨 UI5 Development Queries  
-**SAPUI5 & OpenUI5:**
-- "How do I implement authentication in SAPUI5?"
-- "Find OpenUI5 button control examples with click handlers"
-- "Show me fragment reuse patterns in UI5"
-- "What are UI5 model binding best practices?"
-
-**Modern UI5 Development:**
-- "Show me TypeScript setup for UI5 development"
-- "How do I configure UI5 Tooling for a new project?" 
-- "Find UI5 Web Components integration examples"
-- "How to implement custom controls with UI5 Web Components?"
-
-### ☁️ CAP & Cloud Development
-**CAP Framework:**
-- "How do I implement CDS views with calculated fields in CAP?"
-- "Show me CAP authentication and authorization patterns"
-- "Find CAP Node.js service implementation examples"
-- "How to handle temporal data in CAP applications?"
-
-**Cloud SDK & Deployment:**
-- "How do I use SAP Cloud SDK for JavaScript with OData?"
-- "Show me Cloud SDK for AI integration examples"
-- "Find Cloud MTA Build Tool configuration for multi-target apps"
-- "How to deploy CAP applications to SAP BTP?"
-
-### ✅ Testing & Quality
-**Testing Frameworks:**
-- "Show me wdi5 testing examples for forms and tables"
-- "How do I set up wdi5 for OData service testing?"
-- "Find end-to-end testing patterns for Fiori Elements apps"
-
-**Code Quality:**
-- "What are SAP style guide recommendations for JavaScript?"
-- "Show me clean code practices for ABAP development"
-
-### 🌐 Community & Help Portal
-**Community Knowledge (with full content):**
-- "Find community examples of OData batch operations with complete implementation"
-- "Search for RAP development tips and tricks from the community"
-- "What are the latest CAP authentication best practices from the community?"
-
-**SAP Help Portal:**
-- "How to configure S/4HANA Fiori Launchpad?"
-- "Find BTP integration documentation for Analytics Cloud"
-- "Search for ABAP development best practices in S/4HANA"
-
----
-
-## Troubleshooting
-
-<details>
-<summary><b>Claude says it can't connect</b></summary>
-
-- Make sure you're using the modern MCP Streamable HTTP URL:
-`https://mcp-sap-docs.marianzeis.de/mcp` (not /sse, which is deprecated).
-- Test MCP endpoint from your machine:
+Run the container with host binding and call `search` with `includeOnline=false`:
 
 ```bash
-curl -i https://mcp-sap-docs.marianzeis.de/mcp
+docker run --rm -p 3122:3122 \
+  -e MCP_VARIANT=sap-docs \
+  -e MCP_PORT=3122 \
+  -e MCP_HOST=0.0.0.0 \
+  mcp-sap-docs
 ```
 
-You should see JSON indicating MCP protocol support.
+For strict air-gapped execution, disable container networking:
 
-</details>
-
-<details>
-<summary><b>VS Code wizard can't detect the server</b></summary>
-
-- Try adding it as URL first. If there are connection issues, use your local server via command:
-```
-node <absolute-path>/dist/src/server.js
-```
-
-- Microsoft's ["Add an MCP server"](https://code.visualstudio.com/docs/copilot/chat/mcp-servers) guide shows both URL and command flows.
-
-</details>
-
-<details>
-<summary><b>Local server runs, but the client can't find it</b></summary>
-
-- Ensure you're pointing to the built entry:
-```
-node dist/src/server.js
-```
-
-- If using PM2/systemd, confirm it's alive:
 ```bash
-pm2 status mcp-sap-http
-pm2 status mcp-sap-proxy
-curl -fsS http://127.0.0.1:3001/status | jq .
-curl -fsS http://127.0.0.1:18080/status | jq .
+docker run --rm --network none -p 3122:3122 \
+  -e MCP_VARIANT=sap-docs \
+  -e MCP_PORT=3122 \
+  -e MCP_HOST=0.0.0.0 \
+  mcp-sap-docs
 ```
 
-</details>
+Notes:
 
----
+- With `--network none`, online fetches are impossible by runtime isolation.
+- Startup may log warnings for online prefetch attempts (for example ABAP feature matrix); this does not prevent offline `search` usage.
 
-## Development
+## Quick Start (Local)
 
-### Build Commands
 ```bash
-npm run build:tsc       # Compile TypeScript
-npm run build:index     # Build search index from sources
-npm run build:fts       # Build FTS5 database  
-npm run build           # Complete build pipeline (tsc + index + fts)
-npm run setup           # Complete setup (submodules + build)
+npm ci
+npm run setup
+npm run build
 ```
 
-### Server Commands
+Start server modes:
+
 ```bash
-npm start                    # Start STDIO MCP server
-npm run start:http           # Start HTTP status server (port 3001)
-npm run start:streamable     # Start Streamable HTTP MCP server (port 3122)
+# MCP stdio
+npm start
+
+# HTTP status/dev server
+npm run start:http
+
+# MCP streamable HTTP
+npm run start:streamable
 ```
 
-### Local Setup  
+Default ports by variant:
+
+- `sap-docs`: HTTP `3001`, streamable `3122`
+- `abap`: HTTP `3002`, streamable `3124`
+
+Health checks:
+
 ```bash
-git clone https://github.com/marianfoo/mcp-sap-docs.git
-cd mcp-sap-docs
-npm ci               # Install dependencies
-npm run setup        # Enhanced setup (optimized submodules + complete build)
-```
-
-The build process creates optimized search indices for fast offline access while maintaining real-time connectivity to the SAP Community API.
-
----
-
-## Health & Status Monitoring
-
-### Public Endpoints
-```bash
-# Check server status
-curl -sS https://mcp-sap-docs.marianzeis.de/status | jq .
-
-# Test MCP endpoint
-curl -i https://mcp-sap-docs.marianzeis.de/mcp
-```
-
-### Local Endpoints
-```bash
-# HTTP server status
-curl -sS http://127.0.0.1:3001/status | jq .
-
-# MCP Streamable HTTP server status  
 curl -sS http://127.0.0.1:3122/health | jq .
+curl -sS http://127.0.0.1:3001/status | jq .
 ```
 
----
+Use variant-specific ports when running `abap` profile.
 
-## Deployment
+## Build and Setup Scripts
 
-### Automated Workflows
-This project includes dual automated workflows:
+Script names remain shared (`setup`, `build`, `start`, `start:streamable`).
+Behavior changes by variant config:
 
-1. **Main Deployment** (on push to `main` or manual trigger)
-   - SSH into server and pull latest code
-   - Run enhanced setup with optimized submodule handling
-   - Restart all PM2 processes (http, streamable) with health checks
+- `setup.sh` only initializes variant-allowed submodules
+- `build-index` only includes variant-allowed libraries
+- `build-fts` only indexes variant-allowed libraries
 
-2. **Daily Documentation Updates** (4 AM UTC)
-   - Update all documentation submodules to latest versions
-   - Rebuild search indices with fresh content using enhanced setup
-   - Restart services automatically
+This keeps `abap` faster and smaller without maintaining a separate build script set.
 
-### Manual Updates
-Trigger documentation updates anytime via GitHub Actions → "Update Documentation Submodules" workflow.
+## Docker
 
----
+Build image for a variant:
 
-## Architecture
+```bash
+# sap-docs image
+docker build --build-arg MCP_VARIANT=sap-docs -t mcp-sap-docs .
 
-- **MCP Server** (Node.js/TypeScript) - Exposes Resources/Tools for SAP docs, community & help portal
-- **Streamable HTTP Transport** (Latest MCP spec) - HTTP-based transport with session management and resumability  
-- **BM25 Search Engine** - SQLite FTS5 with optimized OR-logic queries for fast, relevant results
-- **Optimized Submodules** - Shallow, single-branch clones with blob filtering for minimal bandwidth
+# abap image
+docker build --build-arg MCP_VARIANT=abap -t abap-mcp-server .
+```
 
-### Technical Stack
-- **Search Engine**: BM25 with SQLite FTS5 for fast full-text search with OR logic
-- **Performance**: ~15ms average query time with optimized indexing
-- **Transport**: Latest MCP protocol with HTTP Streamable transport and session management
+Run streamable server:
+
+```bash
+# sap-docs
+docker run --rm -p 3122:3122 \
+  -e MCP_VARIANT=sap-docs \
+  -e MCP_PORT=3122 \
+  mcp-sap-docs
+
+# abap
+docker run --rm -p 3124:3124 \
+  -e MCP_VARIANT=abap \
+  -e MCP_PORT=3124 \
+  abap-mcp-server
+```
+
+## SAP BTP Cloud Foundry
+
+For BTP CF, the recommended `sap-docs` path is to deploy the maintained
+`ghcr.io/marianfoo/mcp-sap-docs:sap-docs` image with MTA. Cloud Foundry only
+pulls and runs the prepared semantic image.
+
+See [docs/BTP-CF-DEPLOYMENT.md](docs/BTP-CF-DEPLOYMENT.md) for the public-first
+deployment guide. Start with
+[Deployment Options and Tradeoffs](docs/BTP-CF-DEPLOYMENT.md#deployment-options-and-tradeoffs)
+to choose between MTA, direct `cf push`, custom registry images, and refresh
+setup.
+
+## One-Way Sync to `abap-mcp-server`
+
+This repository contains direct sync automation:
+
+- Workflow: `.github/workflows/sync-to-abap-main.yml`
+- Script: `scripts/sync-to-abap.sh`
+
+Flow:
+
+1. Push to `mcp-sap-docs/main`
+2. Workflow clones `abap-mcp-server`
+3. Tracked upstream files are synced (with exclude rules)
+4. ABAP overlay is applied
+5. `.mcp-variant` is forced to `abap`
+6. ABAP package identity is patched
+7. Commit is pushed to `abap-mcp-server/main`
+
+Required secret in `mcp-sap-docs` repo:
+
+- `ABAP_REPO_SYNC_TOKEN`
+
+Commit message controls:
+
+- `[skip-sync]` skips sync workflow
+
+## Deployment Model
+
+- `mcp-sap-docs`: upstream implementation + sync trigger
+- `abap-mcp-server`: deployment trigger remains push-to-main in that repository
+
+This preserves ABAP deployment automation while keeping one shared upstream codebase.
+
+## PM2 Runtime
+
+`ecosystem.config.cjs` is variant-aware and resolves:
+
+- process names
+- ports
+- deploy path
+
+from `config/variants/*.json`.
+
+## Validation Commands
+
+```bash
+npm run build:tsc
+npm run test:url-generation
+npm run test:integration
+npm run test:software-heroes
+npm run test:discovery-center # mocked Discovery Center REST contract tests
+npm run test:discovery-center:live # opt-in live API smoke test
+npm run test:sap-objects       # SAP Released Objects unit tests
+
+# Variant-specific build checks
+MCP_VARIANT=sap-docs npm run build:index
+MCP_VARIANT=abap npm run build:index
+MCP_VARIANT=sap-docs npm run build:fts
+MCP_VARIANT=abap npm run build:fts
+```
+
+## Additional Docs
+
+- `docs/ARCHITECTURE.md`
+- `docs/DEV.md`
+- `docs/TESTS.md`
+- `docs/UPSTREAM-ONE-WAY-SYNC-IMPLEMENTATION.md`
+- `REMOTE_SETUP.md`
+
+[werkbank-badge]: assets/add-to-werkbank.svg
+[werkbank-install]: https://getwerkbank.com/install-mcp?name=sap-docs&config=eyJ0eXBlIjoic3RyZWFtYWJsZV9odHRwIiwidXJsIjoiaHR0cHM6Ly9tY3Atc2FwLWRvY3MubWFyaWFuemVpcy5kZS9tY3AiLCJkZXNjcmlwdGlvbiI6IlNBUCBkb2N1bWVudGF0aW9uLCBub3RlcyBhbmQgY29tbXVuaXR5IHNlYXJjaCJ9

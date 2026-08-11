@@ -2,6 +2,14 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { logger } from "./lib/logger.js";
 import { BaseServerHandler } from "./lib/BaseServerHandler.js";
+import { getVariantConfig, isToolEnabled } from "./lib/variant.js";
+import { prefetchFeatureMatrix } from "./lib/softwareHeroes/abapFeatureMatrix.js";
+import { prefetchReleasedObjects } from "./lib/sapReleasedObjects/index.js";
+import { prefetchUi5LibDiff } from "./lib/ui5LibDiff/index.js";
+import { loadEmbeddingModel } from "./lib/embeddingSearch.js";
+import { CONFIG } from "./lib/config.js";
+
+const variant = getVariantConfig();
 
 function createServer() {
   const serverOptions: NonNullable<ConstructorParameters<typeof Server>[1]> & {
@@ -16,9 +24,8 @@ function createServer() {
   };
 
   const srv = new Server({
-    name: "Local SAP Docs",
-    description:
-      "Offline SAPUI5 & CAP documentation server with SAP Community, SAP Help Portal, and ABAP Keyword Documentation integration",
+    name: variant.server.stdioName,
+    description: variant.server.stdioDescription,
     version: "0.1.0"
   }, serverOptions);
 
@@ -31,6 +38,23 @@ function createServer() {
 async function main() {
   // Initialize search system with metadata
   BaseServerHandler.initializeMetadata();
+
+  // Pre-warm the ABAP Feature Matrix (fire-and-forget, never blocks startup)
+  prefetchFeatureMatrix();
+  // Pre-load SAP Released Objects data (fire-and-forget, never blocks startup)
+  prefetchReleasedObjects();
+  // Pre-warm the UI5 Lib Diff data when the tool is enabled (fire-and-forget)
+  if (isToolEnabled("ui5LibDiff")) {
+    prefetchUi5LibDiff().catch((err: Error) =>
+      logger.warn("ui5 lib diff prefetch failed", { error: err.message })
+    );
+  }
+  if (CONFIG.PRELOAD_EMBEDDINGS) {
+    // Pre-load the embedding model so the first search is fast (fire-and-forget)
+    loadEmbeddingModel().catch((err: Error) =>
+      logger.warn("embedding model pre-load failed", { error: err.message })
+    );
+  }
   
   const srv = createServer();
   
