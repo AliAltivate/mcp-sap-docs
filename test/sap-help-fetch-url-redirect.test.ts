@@ -89,6 +89,12 @@ describe("getSapHelpContentByUrl — metadata redirects", () => {
     expect(calls[1].get("version")).toBe("2023.001");
   });
 
+  it("treats ?version=LATEST as unpinned and follows the redirect", async () => {
+    const calls = mockFetch([json({ status: "OK", data: { redirect: "/docs/SAP_ERP/d2/t.html?version=6.18.latest" } }), fullMetadata("t.html")]);
+    await getSapHelpContentByUrl("https://help.sap.com/docs/SAP_ERP/d1/t.html?version=LATEST");
+    expect(calls[1].get("version")).toBe("6.18.latest");
+  });
+
   it("stops after one hop when redirected again", async () => {
     const calls = mockFetch([
       json({ status: "OK", data: { redirect: "/docs/PROD/d2/t.html" } }),

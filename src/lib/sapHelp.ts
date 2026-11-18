@@ -586,7 +586,9 @@ export async function getSapHelpContentByUrl(url: string): Promise<string> {
     }
 
     // A version pinned in the URL must not be silently swapped for another release.
-    const pinnedVersion = u.searchParams.get("version");
+    // "LATEST" is not a pin: it means "whatever release SAP serves".
+    const requestedVersion = u.searchParams.get("version");
+    const pinnedVersion = requestedVersion && requestedVersion.toUpperCase() !== "LATEST" ? requestedVersion : null;
     const redirectVersion = redirectUrl.searchParams.get("version");
     if (pinnedVersion && redirectVersion && redirectVersion !== pinnedVersion) {
       throw new Error(
