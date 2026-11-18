@@ -585,6 +585,15 @@ export async function getSapHelpContentByUrl(url: string): Promise<string> {
       );
     }
 
+    // A version pinned in the URL must not be silently swapped for another release.
+    const pinnedVersion = u.searchParams.get("version");
+    const redirectVersion = redirectUrl.searchParams.get("version");
+    if (pinnedVersion && redirectVersion && redirectVersion !== pinnedVersion) {
+      throw new Error(
+        `SAP Help has no page for version "${pinnedVersion}" at this URL; help.sap.com redirected to version "${redirectVersion}" (${redirectUrl.href}). Fetch that URL instead if the other release is acceptable.`
+      );
+    }
+
     // Follow at most one moved-deliverable redirect, then stop if redirected again.
     product_url = redirectParts[1];
     deliverable_url = redirectParts[2];
