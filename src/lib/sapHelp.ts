@@ -528,6 +528,18 @@ ${cleanText}
   }
 }
 
+async function requestDeliverableMetadata(
+  params: Record<string, string>
+): Promise<SapHelpMetadataResponse> {
+  const response = await fetch(`${BASE}/http.svc/deliverableMetadata?${toQuery(params)}`, {
+    headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-fetch-url", Referer: BASE },
+  });
+  if (!response.ok) {
+    throw new Error(`Metadata request failed: ${response.status} ${response.statusText}`);
+  }
+  return (await response.json()) as SapHelpMetadataResponse;
+}
+
 /**
  * Fetch a SAP Help Portal page directly by URL.
  * Accepts full URLs like https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html
@@ -543,31 +555,62 @@ export async function getSapHelpContentByUrl(url: string): Promise<string> {
     );
   }
 
-  const product_url = parts[1];
-  const deliverable_url = parts[2];
-  const topic_url = parts[3];
+  let product_url = parts[1];
+  let deliverable_url = parts[2];
+  let topic_url = parts[3];
   const language = u.searchParams.get("language") || u.searchParams.get("locale") || "en-US";
+  let version = u.searchParams.get("version") || "LATEST";
 
-  // Fetch deliverable metadata
-  const metadataParams = {
+  // Fetch deliverable metadata. SAP Help may return a redirect when the
+  // requested deliverable moved or when the topic is absent from a version.
+  let metadataData = await requestDeliverableMetadata({
     product_url,
     topic_url,
-    version: "LATEST",
+    version,
     loadlandingpageontopicnotfound: "true",
     deliverable_url,
     language,
     deliverableInfo: "1",
     toc: "1",
-  };
-
-  const metadataResponse = await fetch(`${BASE}/http.svc/deliverableMetadata?${toQuery(metadataParams)}`, {
-    headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-fetch-url", Referer: BASE },
   });
-  if (!metadataResponse.ok) {
-    throw new Error(`Metadata request failed: ${metadataResponse.status} ${metadataResponse.statusText}`);
+
+  let redirect = (metadataData?.data as { redirect?: string } | undefined)?.redirect;
+  if (redirect) {
+    const redirectUrl = new URL(redirect, BASE);
+    const redirectParts = redirectUrl.pathname.split("/").filter(Boolean);
+
+    if (redirectParts.length < 4) {
+      throw new Error(
+        `SAP Help could not find this page in version "${version}"; help.sap.com redirected to the landing page ${redirectUrl.href}. If the page belongs to an older release, add ?version=<versionId> to the URL (e.g. ?version=2023.001).`
+      );
+    }
+
+    // Follow at most one moved-deliverable redirect, then stop if redirected again.
+    product_url = redirectParts[1];
+    deliverable_url = redirectParts[2];
+    topic_url = redirectParts[3];
+    version = redirectUrl.searchParams.get("version") || version;
+
+    metadataData = await requestDeliverableMetadata({
+      product_url,
+      topic_url,
+      version,
+      loadlandingpageontopicnotfound: "true",
+      deliverable_url,
+      language,
+      deliverableInfo: "1",
+      toc: "1",
+    });
+
+    redirect = (metadataData?.data as { redirect?: string } | undefined)?.redirect;
+    if (redirect) {
+      const secondRedirectUrl = new URL(redirect, BASE);
+      throw new Error(
+        `SAP Help could not resolve this page in version "${version}"; help.sap.com redirected twice (last to ${secondRedirectUrl.href}). If the page belongs to an older release, add ?version=<versionId> to the URL (e.g. ?version=2023.001).`
+      );
+    }
   }
 
-  const metadataData: SapHelpMetadataResponse = await metadataResponse.json();
   const deliverable_id = metadataData?.data?.deliverable?.id;
   const buildNo = metadataData?.data?.deliverable?.buildNo;
   const file_path = metadataData?.data?.filePath || topic_url;
