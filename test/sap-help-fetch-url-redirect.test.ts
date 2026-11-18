@@ -74,6 +74,21 @@ describe("getSapHelpContentByUrl — metadata redirects", () => {
     );
   });
 
+  it("refuses a redirect that swaps a pinned version for another release", async () => {
+    const calls = mockFetch([json({ status: "OK", data: { redirect: "/docs/PROD/d2/t.html?version=2025.002" } })]);
+    await expect(getSapHelpContentByUrl("https://help.sap.com/docs/PROD/d1/t.html?version=2023.001")).rejects.toThrow(
+      /no page for version "2023\.001".*redirected to version "2025\.002"/
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  it("follows a redirect that keeps the pinned version", async () => {
+    const calls = mockFetch([json({ status: "OK", data: { redirect: "/docs/PROD/d2/t.html?version=2023.001" } }), fullMetadata("t.html")]);
+    await getSapHelpContentByUrl("https://help.sap.com/docs/PROD/d1/t.html?version=2023.001");
+    expect(calls[1].get("deliverable_url")).toBe("d2");
+    expect(calls[1].get("version")).toBe("2023.001");
+  });
+
   it("stops after one hop when redirected again", async () => {
     const calls = mockFetch([
       json({ status: "OK", data: { redirect: "/docs/PROD/d2/t.html" } }),
