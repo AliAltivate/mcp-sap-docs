@@ -6,16 +6,26 @@ if [ ! -d "$path/tutorials" ]; then
   echo "sap-tutorials checkout incomplete: tutorials/ missing" >&2
   exit 1
 fi
-# Command substitutions (not pipelines) so a failing git or find stops the script under set -e.
-tracked_list=$(git -C "$path" ls-files -- ':(glob)tutorials/**/*.md')
-found_list=$(find "$path/tutorials" -name '*.md' -type f)
-tracked=$(printf '%s' "$tracked_list" | awk 'END { print NR }')
-found=$(printf '%s' "$found_list" | awk 'END { print NR }')
-if [ "$tracked" -eq 0 ]; then
+# A command substitution, not a pipeline, so a failing git stops the script under set -e.
+# core.quotePath=false prints non-ASCII paths verbatim instead of octal-quoted.
+tracked_list=$(git -c core.quotePath=false -C "$path" ls-files -- ':(glob)tutorials/**/*.md')
+if [ -z "$tracked_list" ]; then
   echo "sap-tutorials checkout incomplete: git tracks no tutorials/**/*.md files" >&2
   exit 1
 fi
-if [ "$found" -lt "$tracked" ]; then
-  echo "sap-tutorials checkout incomplete: $found of $tracked tracked tutorial .md files on disk" >&2
+tracked=0
+missing=0
+first_missing=
+while IFS= read -r file; do
+  tracked=$((tracked + 1))
+  if [ ! -f "$path/$file" ]; then
+    missing=$((missing + 1))
+    [ -n "$first_missing" ] || first_missing=$file
+  fi
+done <<EOF
+$tracked_list
+EOF
+if [ "$missing" -gt 0 ]; then
+  echo "sap-tutorials checkout incomplete: $missing of $tracked tracked tutorial .md files missing on disk (first: $first_missing)" >&2
   exit 1
 fi

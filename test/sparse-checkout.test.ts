@@ -308,7 +308,16 @@ describe('check-tutorials-complete.sh', () => {
     rmSync(path.join(dir, 'tutorials/b/b.md'));
     const result = run(dir);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('2 of 3');
+    expect(result.stderr).toContain('1 of 3 tracked tutorial .md files missing on disk');
+  });
+
+  it('fails when an untracked .md on disk would make the counts match', () => {
+    const dir = makeRepo(fullRepoFiles);
+    rmSync(path.join(dir, 'tutorials/b/b.md'));
+    writeFileSync(path.join(dir, 'tutorials/b/draft.md'), '# draft\n');
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('1 of 3');
   });
 
   it('fails when tutorials/ is missing', () => {
