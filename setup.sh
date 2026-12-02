@@ -230,16 +230,8 @@ while IFS= read -r line; do
     fi
   fi
 
-  if [ "$path" = "sources/sap-tutorials" ] && [ ! -d "$path/tutorials" ]; then
-    printf 'sap-tutorials checkout incomplete: tutorials/ missing\n' >&2
-    exit 1
-  fi
   if [ "$path" = "sources/sap-tutorials" ]; then
-    tutorial_md_count=$(find "$path/tutorials" -name '*.md' -type f | wc -l | tr -d ' ')
-    if [ "$tutorial_md_count" -lt 500 ]; then
-      printf 'sap-tutorials checkout incomplete: only %s tutorial .md files (expected the full corpus, >= 500)\n' "$tutorial_md_count" >&2
-      exit 1
-    fi
+    sh scripts/check-tutorials-complete.sh "$path"
   fi
 
   # Update children inside the selected source. Running this from the project

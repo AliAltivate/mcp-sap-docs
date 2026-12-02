@@ -12,9 +12,10 @@
  * that hasn't been through the updated setup.sh yet.
  */
 
-import { describe, it, expect } from "vitest";
-import { existsSync, readdirSync } from "fs";
-import { execSync } from "child_process";
+import { describe, it, expect, afterAll } from "vitest";
+import { existsSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import { execSync, execFileSync, spawnSync } from "child_process";
+import { tmpdir } from "os";
 import path from "path";
 
 // ---------------------------------------------------------------------------
@@ -247,8 +248,80 @@ describe('curated tutorial checkout', () => {
       expect(source).toContain("sparse-checkout init --no-cone");
       expect(source).toContain("sparse-checkout set '/tutorials/**/*.md'");
       expect(source).not.toContain("set --no-cone");
-      expect(source).toContain('tutorials/ missing');
-      expect(source).toContain('expected the full corpus, >= 500');
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// check-tutorials-complete.sh: behavioural coverage against real git repos
+// ---------------------------------------------------------------------------
+
+describe('check-tutorials-complete.sh', () => {
+  const scriptPath = path.resolve(process.cwd(), 'scripts/check-tutorials-complete.sh');
+  const tempDirs: string[] = [];
+
+  function makeRepo(files: Record<string, string>): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'sap-tutorials-check-'));
+    tempDirs.push(dir);
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    for (const [rel, content] of Object.entries(files)) {
+      const full = path.join(dir, rel);
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+    execFileSync(
+      'git',
+      ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init'],
+      { cwd: dir },
+    );
+    return dir;
+  }
+
+  function run(dir: string) {
+    return spawnSync('sh', [scriptPath, dir], { encoding: 'utf8' });
+  }
+
+  afterAll(() => {
+    for (const dir of tempDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const fullRepoFiles: Record<string, string> = {
+    'README.md': '# readme\n',
+    'tutorials/a/a.md': '# a\n',
+    'tutorials/b/b.md': '# b\n',
+    'tutorials/c/sub/c.md': '# c\n',
+    'tutorials/a/img/x.png': 'png\n',
+  };
+
+  it('exits 0 when every tracked tutorial .md is on disk', () => {
+    const dir = makeRepo(fullRepoFiles);
+    const result = run(dir);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
+  it('fails when a tracked tutorial .md is missing from disk', () => {
+    const dir = makeRepo(fullRepoFiles);
+    rmSync(path.join(dir, 'tutorials/b/b.md'));
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('2 of 3');
+  });
+
+  it('fails when tutorials/ is missing', () => {
+    const dir = makeRepo({ 'README.md': '# readme\n' });
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('tutorials/ missing');
+  });
+
+  it('fails when git tracks no tutorial .md files', () => {
+    const dir = makeRepo({ 'tutorials/a/img/x.png': 'png\n' });
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('git tracks no');
   });
 });

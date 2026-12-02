@@ -98,16 +98,8 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
           GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-tags --single-branch --depth 1 --branch master "$url" "$path" || true; \
         }; \
       fi; \
-      if [ "$path" = sources/sap-tutorials ] && [ ! -d "$path/tutorials" ]; then \
-        echo "sap-tutorials checkout incomplete: tutorials/ missing" >&2; \
-        exit 1; \
-      fi; \
       if [ "$path" = sources/sap-tutorials ]; then \
-        tutorial_md_count=$(find "$path/tutorials" -name '*.md' -type f | wc -l | tr -d ' '); \
-        if [ "$tutorial_md_count" -lt 500 ]; then \
-          echo "sap-tutorials checkout incomplete: only $tutorial_md_count tutorial .md files (expected the full corpus, >= 500)" >&2; \
-          exit 1; \
-        fi; \
+        sh scripts/check-tutorials-complete.sh "$path" || exit 1; \
       fi; \
     done && \
     for path in $SUBMODULE_PATHS; do \
