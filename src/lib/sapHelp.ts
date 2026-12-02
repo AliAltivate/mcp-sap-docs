@@ -546,6 +546,7 @@ async function requestDeliverableMetadata(
 ): Promise<SapHelpMetadataResponse> {
   const response = await fetch(`${BASE}/http.svc/deliverableMetadata?${toQuery(params)}`, {
     headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-fetch-url", Referer: BASE },
+    signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`Metadata request failed: ${response.status} ${response.statusText}`);
@@ -646,7 +647,10 @@ export async function getSapHelpContentByUrl(url: string): Promise<string> {
   // Fetch page content
   const pageResponse = await fetch(
     `${BASE}/http.svc/pagecontent?${toQuery({ deliverableInfo: "1", deliverable_id, buildNo, file_path })}`,
-    { headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-content", Referer: BASE } }
+    {
+      headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-content", Referer: BASE },
+      signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
+    }
   );
   if (!pageResponse.ok) {
     throw new Error(`Page content request failed: ${pageResponse.status} ${pageResponse.statusText}`);
