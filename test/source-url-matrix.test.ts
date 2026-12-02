@@ -470,6 +470,24 @@ const sourceUrlCases: UrlCase[] = [
     expectedUrl: 'https://github.com/sap-tutorials/Tutorials/blob/master/tutorials/fiori-tools-mockserver-opa-testing/fiori-tools-mockserver-opa-testing.md#add-an-opa-test'
   },
   {
+    libraryId: '/sap-tutorials',
+    relFile: 'cp-cf-create-account/cp-cf-create-account.md',
+    content: '# Create a Trial Account',
+    expectedUrl: 'https://github.com/sap-tutorials/Tutorials/blob/master/tutorials/cp-cf-create-account/cp-cf-create-account.md#create-a-trial-account'
+  },
+  {
+    libraryId: '/sap-tutorials',
+    relFile: 'cp-cf-create-account/cp-cf-create-account.md',
+    content: '## Log in to the Cockpit',
+    expectedUrl: 'https://github.com/sap-tutorials/Tutorials/blob/master/tutorials/cp-cf-create-account/cp-cf-create-account.md#log-in-to-the-cockpit'
+  },
+  {
+    libraryId: '/sap-tutorials',
+    relFile: 'cp-cf-create-account/cp-cf-create-account.md',
+    content: '## Create a Subaccount',
+    expectedUrl: 'https://github.com/sap-tutorials/Tutorials/blob/master/tutorials/cp-cf-create-account/cp-cf-create-account.md#create-a-subaccount'
+  },
+  {
     libraryId: '/sap-ux-create',
     relFile: 'README.md',
     content: '# @sap-ux/create CLI Reference',

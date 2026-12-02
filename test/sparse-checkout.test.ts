@@ -152,8 +152,8 @@ const EXCLUSION_CHECKS: ExclusionCheck[] = [
   },
   {
     submodule: "sources/sap-tutorials",
-    sparseDirs: ["tutorials/fiori-tools-mockserver-opa-testing"],
-    excludedDirs: ["tutorials/abap-environment-trial-onboarding", "tutorials/hana-cloud-mission-trial-2"],
+    sparseDirs: ["tutorials"],
+    excludedDirs: [],
   },
   {
     submodule: "sources/open-ux-tools",
@@ -228,7 +228,7 @@ describe("sparse checkout - excluded directories are absent", () => {
 });
 
 describe('curated tutorial checkout', () => {
-  it('contains every explicitly selected tutorial and no deferred AI masking tutorial', async () => {
+  it('contains every explicitly selected tutorial', async () => {
     const fs = await import('node:fs');
     const config = JSON.parse(fs.readFileSync('config/tutorials.json', 'utf8'));
     for (const group of Object.values(config.groups) as Array<{ tutorials: string[] }>) {
@@ -236,12 +236,11 @@ describe('curated tutorial checkout', () => {
         expect(existsSync(`sources/sap-tutorials/tutorials/${id}/${id}.md`), id).toBe(true);
       }
     }
-    if (getSparseList('sources/sap-tutorials').length) {
-      expect(existsSync('sources/sap-tutorials/tutorials/ai-core-orchestration-consumption-opt-v2')).toBe(false);
-    }
+    // The fork indexes the full tutorial corpus (/sap-tutorials), so both
+    // checkouts take the whole tutorials/ directory.
     const setup = fs.readFileSync('setup.sh', 'utf8');
     const docker = fs.readFileSync('Dockerfile', 'utf8');
-    expect(setup).toContain('require("./config/tutorials.json")');
-    expect(docker).toContain('require("./config/tutorials.json")');
+    expect(setup).toMatch(/sources\/sap-tutorials\)\s+printf 'tutorials'/);
+    expect(docker).toMatch(/sources\/sap-tutorials\)\s+echo 'tutorials'/);
   });
 });

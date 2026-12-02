@@ -56,7 +56,8 @@
     "/btp-cloud-transport-management",
     "/sap-tutorials-ai",
     "/sap-tutorials-hana",
-    "/sap-tutorials-integration"
+    "/sap-tutorials-integration",
+    "/sap-tutorials"
   ],
   "submodulePaths": [
     "sources/sapui5-docs",

@@ -148,6 +148,19 @@
       "anchorStyle": "github"
     },
     {
+      "id": "sap-tutorials",
+      "type": "documentation",
+      "lang": "en",
+      "boost": 0.05,
+      "tags": ["tutorial", "hands-on", "step-by-step", "developers.sap.com", "btp", "cap", "hana", "fiori", "ai"],
+      "description": "SAP Developer Tutorials (full corpus from developers.sap.com Tutorial Navigator)",
+      "libraryId": "/sap-tutorials",
+      "sourcePath": "sap-tutorials/tutorials",
+      "baseUrl": "https://github.com/sap-tutorials/Tutorials/blob/master/tutorials",
+      "pathPattern": "/{file}",
+      "anchorStyle": "github"
+    },
+    {
       "id": "sap-ux-create",
       "type": "documentation",
       "lang": "en",
@@ -986,6 +999,7 @@
   },
 
   "libraryMappings": {
+    "sap-tutorials": "sap-tutorials",
     "sap-tutorials-integration": "sap-tutorials-integration",
     "sap-tutorials-hana": "sap-tutorials-hana",
     "sap-tutorials-ai": "sap-tutorials-ai",

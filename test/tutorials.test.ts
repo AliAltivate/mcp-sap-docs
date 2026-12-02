@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import matter from 'gray-matter';
-import { TUTORIALS, materializeTutorials, normalizeTutorialMarkdown, tutorialUrl } from '../scripts/materialize-tutorials.js';
+import { FULL_CORPUS_EXCLUDED_TUTORIALS, TUTORIALS, materializeTutorials, normalizeTutorialMarkdown, tutorialUrl } from '../scripts/materialize-tutorials.js';
 import { generateDocumentationUrl } from '../src/lib/url-generation/index.js';
 import { getDocUrlConfig } from '../src/lib/metadata.js';
 
@@ -27,6 +27,13 @@ describe('curated SAP tutorials', () => {
     expect(selected).toHaveLength(32);
     expect(new Set(selected).size).toBe(32);
     expect(selected).not.toContain('ai-core-orchestration-consumption-opt-v2');
+  });
+
+  it('excludes every curated tutorial from the full corpus without duplicates', () => {
+    expect(new Set(FULL_CORPUS_EXCLUDED_TUTORIALS).size).toBe(FULL_CORPUS_EXCLUDED_TUTORIALS.length);
+    expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toContain('fiori-tools-mockserver-opa-testing');
+    for (const id of selected) expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toContain(id);
+    expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toHaveLength(selected.length + 1);
   });
 
   it('resolves tutorial prerequisites, assets and option labels without rewriting code', () => {

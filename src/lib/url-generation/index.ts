@@ -63,6 +63,7 @@ const URL_GENERATORS: Record<string, new (libraryId: string, config: DocUrlConfi
   '/btp-fiori-tools': GithubBlobUrlGenerator,
   '/fiori-tools-samples': GithubBlobUrlGenerator,
   '/fiori-tools-opa-guide': GithubBlobUrlGenerator,
+  '/sap-tutorials': GithubBlobUrlGenerator,
   '/sap-ux-create': GithubBlobUrlGenerator,
   '/fiori-development-portal': EmbeddedSourceUrlGenerator,
   '/sap-fe-test-api': EmbeddedSourceUrlGenerator,

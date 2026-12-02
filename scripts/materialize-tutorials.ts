@@ -10,6 +10,7 @@ type TutorialConfig = {
 };
 
 export const TUTORIALS: TutorialConfig = JSON.parse(readFileSync('config/tutorials.json', 'utf8'));
+export const FULL_CORPUS_EXCLUDED_TUTORIALS: string[] = ['fiori-tools-mockserver-opa-testing', ...Object.values(TUTORIALS.groups).flatMap(g => g.tutorials)];
 const SOURCE_BASE = 'https://github.com/sap-tutorials/Tutorials/blob/master/tutorials/';
 
 export function tutorialUrl(id: string): string {
