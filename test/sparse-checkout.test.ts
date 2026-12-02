@@ -200,7 +200,8 @@ describe("sparse checkout - excluded directories are absent", () => {
     it(`${submodule}: git reports sparse paths include ${sparseDirs.join(", ")}`, () => {
       for (const sp of sparseDirs) {
         expect(
-          sparseList.some((p) => p === sp || p.startsWith(sp + "/")),
+          // Non-cone patterns are listed as-is (e.g. "/tutorials/**/*.md").
+          sparseList.map((p) => p.replace(/^\//, "")).some((p) => p === sp || p.startsWith(sp + "/")),
           `Expected "${sp}" in sparse-checkout list for ${submodule}. Got: ${sparseList.join(", ")}`
         ).toBe(true);
       }
@@ -243,7 +244,9 @@ describe('curated tutorial checkout', () => {
     const setup = fs.readFileSync('setup.sh', 'utf8');
     const docker = fs.readFileSync('Dockerfile', 'utf8');
     for (const source of [setup, docker]) {
-      expect(source).toContain("sparse-checkout set --no-cone '/tutorials/**/*.md'");
+      expect(source).toContain("sparse-checkout init --no-cone");
+      expect(source).toContain("sparse-checkout set '/tutorials/**/*.md'");
+      expect(source).not.toContain("set --no-cone");
       expect(source).toContain('tutorials/ missing');
     }
   });

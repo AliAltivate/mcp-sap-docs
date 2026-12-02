@@ -84,7 +84,8 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
         }; \
         if [ -d "$path/.git" ]; then \
           if [ "$path" = sources/sap-tutorials ]; then \
-            git -C "$path" sparse-checkout set --no-cone '/tutorials/**/*.md'; \
+            git -C "$path" sparse-checkout init --no-cone; \
+            git -C "$path" sparse-checkout set '/tutorials/**/*.md'; \
           else \
             git -C "$path" sparse-checkout init --cone; \
             git -C "$path" sparse-checkout set $sparse; \

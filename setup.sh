@@ -164,7 +164,9 @@ while IFS= read -r line; do
         if [ "$path" = "sources/sap-tutorials" ]; then
           # Only *.md files are indexed; a cone-mode 'tutorials' path also downloads
           # ~10.5k media files. Use a single non-cone gitignore-style pattern.
-          git -C "$path" sparse-checkout set --no-cone '/tutorials/**/*.md'
+          # Switch mode with init, then set: older Git reads a --no-cone flag on set as a path.
+          git -C "$path" sparse-checkout init --no-cone
+          git -C "$path" sparse-checkout set '/tutorials/**/*.md'
         else
           git -C "$path" sparse-checkout init --cone
           # word-split intentional: SPARSE_PATHS is space-separated directory names
@@ -191,7 +193,8 @@ while IFS= read -r line; do
       if [ "$path" = "sources/sap-tutorials" ]; then
         # Only *.md files are indexed; a cone-mode 'tutorials' path also downloads
         # ~10.5k media files. Use a single non-cone gitignore-style pattern.
-        git -C "$path" sparse-checkout set --no-cone '/tutorials/**/*.md' || true
+        git -C "$path" sparse-checkout init --no-cone || true
+        git -C "$path" sparse-checkout set '/tutorials/**/*.md' || true
       else
         git -C "$path" sparse-checkout init --cone 2>/dev/null || true
         # shellcheck disable=SC2086
