@@ -5,7 +5,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import matter from 'gray-matter';
-import { FULL_CORPUS_EXCLUDED_TUTORIALS, TUTORIALS, materializeTutorials, normalizeTutorialMarkdown, tutorialUrl } from '../scripts/materialize-tutorials.js';
+import fg from 'fast-glob';
+import { FULL_CORPUS_EXCLUDE_GLOBS, FULL_CORPUS_EXCLUDED_TUTORIALS, TUTORIALS, UPSTREAM_DEFERRED_TUTORIALS, materializeTutorials, normalizeTutorialMarkdown, tutorialUrl } from '../scripts/materialize-tutorials.js';
 import { generateDocumentationUrl } from '../src/lib/url-generation/index.js';
 import { getDocUrlConfig } from '../src/lib/metadata.js';
 
@@ -32,8 +33,23 @@ describe('curated SAP tutorials', () => {
   it('excludes every curated tutorial from the full corpus without duplicates', () => {
     expect(new Set(FULL_CORPUS_EXCLUDED_TUTORIALS).size).toBe(FULL_CORPUS_EXCLUDED_TUTORIALS.length);
     expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toContain('fiori-tools-mockserver-opa-testing');
+    expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toContain('ai-core-orchestration-consumption-opt-v2');
     for (const id of selected) expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toContain(id);
-    expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toHaveLength(selected.length + 1);
+    expect(FULL_CORPUS_EXCLUDED_TUTORIALS).toHaveLength(selected.length + 1 + UPSTREAM_DEFERRED_TUTORIALS.length);
+  });
+
+  it('full-corpus glob never indexes an excluded tutorial', async () => {
+    if (!existsSync('sources/sap-tutorials/tutorials')) {
+      console.warn('sources/sap-tutorials/tutorials not present; skipping full-corpus glob check');
+      return;
+    }
+    const files = await fg(['**/*.md', ...FULL_CORPUS_EXCLUDE_GLOBS.map(g => `!${g}`)], { cwd: 'sources/sap-tutorials/tutorials' });
+    for (const id of FULL_CORPUS_EXCLUDED_TUTORIALS) {
+      expect(files.some(file => file.startsWith(`${id}/`)), `${id} must not be indexed`).toBe(false);
+    }
+    expect(files.some(file => file.startsWith('ai-core-orchestration-consumption-opt-v2/'))).toBe(false);
+    expect(files.some(file => file.startsWith('ai-core-orchestration-consumption-opt/'))).toBe(true);
+    expect(files.length).toBeGreaterThan(0);
   });
 
   it('resolves tutorial prerequisites, assets and option labels without rewriting code', () => {

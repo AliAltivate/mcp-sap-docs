@@ -5,7 +5,7 @@ import path, { join } from "path";
 import matter from "gray-matter";
 import { getAllowedSources, getVariantName } from "../src/lib/variant.js";
 import { materializeOpenUxGeneratedSources } from "./materialize-openux-generated.js";
-import { FULL_CORPUS_EXCLUDED_TUTORIALS, materializeTutorials, TUTORIALS } from "./materialize-tutorials.js";
+import { FULL_CORPUS_EXCLUDE_GLOBS, materializeTutorials, TUTORIALS } from "./materialize-tutorials.js";
 import { headingFragment } from "../src/lib/markdownSection.js";
 import { extractVocabularyTerms } from "./odata-vocabulary-terms.js";
 import { markdownDescription } from "./markdown-description.js";
@@ -167,7 +167,7 @@ const SOURCES: SourceConfig[] = [
     description: "Full tutorial corpus from developers.sap.com Tutorial Navigator - hands-on step-by-step guides for BTP, CAP, HANA, Fiori, AI and integration",
     filePattern: "**/*.md",
     type: "markdown" as const,
-    exclude: FULL_CORPUS_EXCLUDED_TUTORIALS.map(id => `${id}/**`)
+    exclude: FULL_CORPUS_EXCLUDE_GLOBS
   },
   {
     repoName: "open-ux-tools",

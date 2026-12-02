@@ -573,6 +573,11 @@ async function requestDeliverableMetadata(
 export async function getSapHelpContentByUrl(url: string): Promise<string> {
   // Parse URL path: /docs/{product}/{deliverable}/{file}.html
   const u = new URL(url, BASE);
+  if (u.hostname.toLowerCase() !== "help.sap.com") {
+    throw new Error(
+      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.href}`
+    );
+  }
   const parts = u.pathname.split("/").filter(Boolean);
   if (parts[0] !== "docs" || parts.length < 4) {
     throw new Error(
@@ -675,20 +680,8 @@ export async function getSapHelpContentByUrl(url: string): Promise<string> {
     return `# ${title}\n\nNo content available for this page.`;
   }
 
-  // Convert HTML to readable markdown (same logic as getSapHelpContent)
-  const cleanText = bodyHtml
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
-    .replace(/<h([1-6])[^>]*>/gi, (_, l) => "\n" + "#".repeat(parseInt(l)) + " ")
-    .replace(/<\/h[1-6]>/gi, "\n")
-    .replace(/<p[^>]*>/gi, "\n").replace(/<\/p>/gi, "\n")
-    .replace(/<br[^>]*>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "• ").replace(/<\/li>/gi, "\n")
-    .replace(/<code[^>]*>/gi, "`").replace(/<\/code>/gi, "`")
-    .replace(/<pre[^>]*>/gi, "\n```\n").replace(/<\/pre>/gi, "\n```\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/\s*\n\s*\n\s*/g, "\n\n")
-    .trim();
+  // Convert HTML to readable markdown (same converter as resolveSapHelpContent).
+  const cleanText = htmlToMarkdown(bodyHtml).trim();
 
   const fullContent = `# ${title}
 

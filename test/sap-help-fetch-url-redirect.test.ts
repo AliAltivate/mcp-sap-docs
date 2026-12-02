@@ -39,6 +39,30 @@ function mockFetch(metadataReplies: Response[]) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("getSapHelpContentByUrl — URL host validation", () => {
+  it("rejects a non-SAP-Help host before fetching", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(getSapHelpContentByUrl("https://example.org/docs/A/B/C.html")).rejects.toThrow(/Invalid SAP Help URL/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("renders tables and fenced code from pagecontent HTML", async () => {
+    const body = "<table><tr><th>Col A</th><th>Col B</th></tr><tr><td>1</td><td>2</td></tr></table><pre><code>line1\n  line2</code></pre>";
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const u = new URL(String(input));
+      if (u.pathname === META) return fullMetadata("t.html");
+      if (u.pathname === PAGE) return json({ status: "OK", data: { currentPage: { t: "Styled" }, body } });
+      throw new Error("unexpected fetch " + u.href);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const text = await getSapHelpContentByUrl("https://help.sap.com/docs/PROD/deliv/t.html");
+    expect(text).toMatch(/\|\s*Col A\s*\|\s*Col B\s*\|/);
+    expect(text).toContain("line1\n  line2");
+    expect(text).toContain("```");
+  });
+});
+
 describe("getSapHelpContentByUrl — metadata redirects", () => {
   it("sends the URL's ?version= instead of LATEST", async () => {
     const calls = mockFetch([fullMetadata("t.html")]);

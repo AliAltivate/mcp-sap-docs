@@ -10,7 +10,18 @@ type TutorialConfig = {
 };
 
 export const TUTORIALS: TutorialConfig = JSON.parse(readFileSync('config/tutorials.json', 'utf8'));
-export const FULL_CORPUS_EXCLUDED_TUTORIALS: string[] = ['fiori-tools-mockserver-opa-testing', ...Object.values(TUTORIALS.groups).flatMap(g => g.tutorials)];
+
+// Tutorials upstream (marianfoo/mcp-sap-docs v0.3.67, PR #101 commit 2b78d62) deliberately
+// left out. docs/tutorial-ingestion-plan.md lines 25-26: "The deferred masking example and
+// older tutorials remain outside the explicit selection"; line 32: "Verify ... exclusion of
+// deferred tutorials". Enforced upstream by test/tutorials.test.ts:29 and
+// test/sparse-checkout.test.ts:231-240 (ai-core-orchestration-consumption-opt-v2 must not be
+// present). The plan names no ids for "older tutorials", so none are listed here.
+export const UPSTREAM_DEFERRED_TUTORIALS: string[] = ['ai-core-orchestration-consumption-opt-v2'];
+
+export const FULL_CORPUS_EXCLUDED_TUTORIALS: string[] = ['fiori-tools-mockserver-opa-testing', ...UPSTREAM_DEFERRED_TUTORIALS, ...Object.values(TUTORIALS.groups).flatMap(g => g.tutorials)];
+
+export const FULL_CORPUS_EXCLUDE_GLOBS: string[] = FULL_CORPUS_EXCLUDED_TUTORIALS.map(id => `${id}/**`);
 const SOURCE_BASE = 'https://github.com/sap-tutorials/Tutorials/blob/master/tutorials/';
 
 export function tutorialUrl(id: string): string {
