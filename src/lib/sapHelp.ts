@@ -273,12 +273,13 @@ export async function searchSapHelp(query: string, version?: string, product?: s
     results.forEach((hit, index) => {
       const cacheSet = (key: string, value: typeof hit) => {
         const cache = global.sapHelpSearchCache!;
-        if (!cache.has(key)) {
-          while (cache.size >= 200) {
-            const oldest = cache.keys().next().value;
-            if (oldest === undefined) break;
-            cache.delete(oldest);
-          }
+        // Delete first so re-setting an existing key moves it to the newest position;
+        // otherwise a hit returned by this search can stay the oldest and be evicted.
+        cache.delete(key);
+        while (cache.size >= 200) {
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          cache.delete(oldest);
         }
         cache.set(key, value);
       };

@@ -178,4 +178,42 @@ describe("sap help search cache cap", () => {
     expect(cache.size).toBeLessThanOrEqual(200);
     expect(cache.has("k0")).toBe(false);
   });
+
+  it("keeps a returned hit that was the oldest entry while inserting a new hit", async () => {
+    const oldestKey = "oldest-hit-loio";
+    const freshLoio = "fresh-hit-loio";
+    const cache = new Map<string, unknown>();
+    // oldestKey is the oldest entry, so a naive cacheSet would evict it while
+    // inserting the second hit of the same search.
+    cache.set(oldestKey, { loio: oldestKey });
+    for (let i = 0; i < 199; i++) {
+      cache.set(`k${i}`, { loio: `k${i}` });
+    }
+    expect(cache.size).toBe(200);
+    vi.stubGlobal("sapHelpSearchCache", cache);
+
+    const oldestHit = {
+      loio: oldestKey,
+      title: "Oldest hit",
+      productId: "TEST",
+      url: `/docs/TEST/${"b".repeat(32)}/${oldestKey}.html`,
+    };
+    const freshHit = {
+      loio: freshLoio,
+      title: "Fresh hit",
+      productId: "TEST",
+      url: `/docs/TEST/${"b".repeat(32)}/${freshLoio}.html`,
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ data: { results: [oldestHit, freshHit] } }),
+    })));
+
+    const { searchSapHelp } = await import("../src/lib/sapHelp.js");
+    await searchSapHelp("rap draft", "latest");
+
+    expect(cache.has(oldestKey)).toBe(true);
+    expect(cache.has(freshLoio)).toBe(true);
+    expect(cache.size).toBeLessThanOrEqual(200);
+  });
 });

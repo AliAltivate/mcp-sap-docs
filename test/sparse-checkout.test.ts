@@ -248,6 +248,7 @@ describe('curated tutorial checkout', () => {
       expect(source).toContain("sparse-checkout set '/tutorials/**/*.md'");
       expect(source).not.toContain("set --no-cone");
       expect(source).toContain('tutorials/ missing');
+      expect(source).toContain('expected the full corpus, >= 500');
     }
   });
 });

@@ -102,6 +102,13 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
         echo "sap-tutorials checkout incomplete: tutorials/ missing" >&2; \
         exit 1; \
       fi; \
+      if [ "$path" = sources/sap-tutorials ]; then \
+        tutorial_md_count=$(find "$path/tutorials" -name '*.md' -type f | wc -l | tr -d ' '); \
+        if [ "$tutorial_md_count" -lt 500 ]; then \
+          echo "sap-tutorials checkout incomplete: only $tutorial_md_count tutorial .md files (expected the full corpus, >= 500)" >&2; \
+          exit 1; \
+        fi; \
+      fi; \
     done && \
     for path in $SUBMODULE_PATHS; do \
       if [ -d "$path/.git" ]; then \
