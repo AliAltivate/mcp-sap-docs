@@ -83,8 +83,12 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
           GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-tags --single-branch --depth 1 --no-checkout --branch "$_cb" "$url" "$path" || true; \
         }; \
         if [ -d "$path/.git" ]; then \
-          git -C "$path" sparse-checkout init --cone; \
-          git -C "$path" sparse-checkout set $sparse; \
+          if [ "$path" = sources/sap-tutorials ]; then \
+            git -C "$path" sparse-checkout set --no-cone '/tutorials/**/*.md'; \
+          else \
+            git -C "$path" sparse-checkout init --cone; \
+            git -C "$path" sparse-checkout set $sparse; \
+          fi; \
           GIT_LFS_SKIP_SMUDGE=1 git -C "$path" checkout "$_cb" || true; \
         fi; \
       else \
@@ -92,6 +96,10 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
           echo "clone failed for $path on branch $branch, retrying with master"; \
           GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-tags --single-branch --depth 1 --branch master "$url" "$path" || true; \
         }; \
+      fi; \
+      if [ "$path" = sources/sap-tutorials ] && [ ! -d "$path/tutorials" ]; then \
+        echo "sap-tutorials checkout incomplete: tutorials/ missing" >&2; \
+        exit 1; \
       fi; \
     done && \
     for path in $SUBMODULE_PATHS; do \

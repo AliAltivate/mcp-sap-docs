@@ -237,10 +237,14 @@ describe('curated tutorial checkout', () => {
       }
     }
     // The fork indexes the full tutorial corpus (/sap-tutorials), so both
-    // checkouts take the whole tutorials/ directory.
+    // checkouts take the whole tutorials/ directory. Only *.md files are read,
+    // so they must use a non-cone sparse pattern rather than cone-mode 'tutorials'
+    // (which also downloads ~10.5k media files).
     const setup = fs.readFileSync('setup.sh', 'utf8');
     const docker = fs.readFileSync('Dockerfile', 'utf8');
-    expect(setup).toMatch(/sources\/sap-tutorials\)\s+printf 'tutorials'/);
-    expect(docker).toMatch(/sources\/sap-tutorials\)\s+echo 'tutorials'/);
+    for (const source of [setup, docker]) {
+      expect(source).toContain("sparse-checkout set --no-cone '/tutorials/**/*.md'");
+      expect(source).toContain('tutorials/ missing');
+    }
   });
 });

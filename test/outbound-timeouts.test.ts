@@ -79,6 +79,38 @@ describe("outbound timeouts", () => {
     expect(requests.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
   });
 
+  it("aborts a stalled getSapHelpContentByUrl deliverableMetadata request", async () => {
+    const requests = vi.fn(hangUntilAborted);
+    vi.stubGlobal("fetch", requests);
+    const { getSapHelpContentByUrl } = await import("../src/lib/sapHelp.js");
+    const url = "https://help.sap.com/docs/PROD/" + "b".repeat(32) + "/" + "a".repeat(32) + ".html";
+    await expect(getSapHelpContentByUrl(url)).rejects.toThrow();
+    expect(String(requests.mock.calls.at(-1)?.[0])).toContain("deliverableMetadata");
+    expect(requests.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("aborts a stalled getSapHelpContentByUrl pagecontent request", async () => {
+    const loio = "a".repeat(32);
+    const requests = vi.fn((url: unknown, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("deliverableMetadata")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: { deliverable: { id: "test", buildNo: "1" }, filePath: `${loio}.html` },
+          }),
+        } as Response);
+      }
+      return hangUntilAborted(url, init);
+    });
+    vi.stubGlobal("fetch", requests);
+    const { getSapHelpContentByUrl } = await import("../src/lib/sapHelp.js");
+    const url = "https://help.sap.com/docs/PROD/" + "b".repeat(32) + "/" + loio + ".html";
+    await expect(getSapHelpContentByUrl(url)).rejects.toThrow();
+    expect(String(requests.mock.calls.at(-1)?.[0])).toContain("pagecontent");
+    expect(requests.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+  });
+
   it("also aborts a Community response whose headers arrive but JSON body stalls", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => ({
       ok: true, json: () => hangUntilAborted(url, init)
@@ -107,5 +139,43 @@ describe("outbound timeouts", () => {
     const { CONFIG } = await import("../src/lib/config.js");
     expect(CONFIG.SAP_HELP_TIMEOUT_MS).toBe(250);
     expect(CONFIG.SAP_COMMUNITY_TIMEOUT_MS).toBe(500);
+  });
+});
+
+describe("sap help search cache cap", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv("SAP_HELP_TIMEOUT_MS", "50");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("evicts the oldest key once the cache reaches 200 entries", async () => {
+    const cache = new Map<string, unknown>();
+    for (let i = 0; i < 200; i++) {
+      cache.set(`k${i}`, { loio: `k${i}` });
+    }
+    vi.stubGlobal("sapHelpSearchCache", cache);
+
+    const loio = "a".repeat(32);
+    const hit = {
+      loio,
+      title: "RAP draft",
+      productId: "TEST",
+      url: `/docs/TEST/${"b".repeat(32)}/${loio}.html`,
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ data: { results: [hit] } }),
+    })));
+
+    const { searchSapHelp } = await import("../src/lib/sapHelp.js");
+    await searchSapHelp("rap draft", "latest");
+
+    expect(cache.size).toBeLessThanOrEqual(200);
+    expect(cache.has("k0")).toBe(false);
   });
 });

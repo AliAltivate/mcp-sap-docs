@@ -161,10 +161,16 @@ while IFS= read -r line; do
         GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-tags --single-branch --depth 1 --no-checkout --branch "$_clone_branch" "$url" "$path" || true
       }
       if [ -e "$path/.git" ]; then
-        git -C "$path" sparse-checkout init --cone
-        # word-split intentional: SPARSE_PATHS is space-separated directory names
-        # shellcheck disable=SC2086
-        git -C "$path" sparse-checkout set $SPARSE_PATHS
+        if [ "$path" = "sources/sap-tutorials" ]; then
+          # Only *.md files are indexed; a cone-mode 'tutorials' path also downloads
+          # ~10.5k media files. Use a single non-cone gitignore-style pattern.
+          git -C "$path" sparse-checkout set --no-cone '/tutorials/**/*.md'
+        else
+          git -C "$path" sparse-checkout init --cone
+          # word-split intentional: SPARSE_PATHS is space-separated directory names
+          # shellcheck disable=SC2086
+          git -C "$path" sparse-checkout set $SPARSE_PATHS
+        fi
         GIT_LFS_SKIP_SMUDGE=1 git -C "$path" checkout "$_clone_branch" || true
       fi
     else
@@ -182,9 +188,15 @@ while IFS= read -r line; do
     # Apply (or update) sparse checkout before fetch so blobs outside sparse paths
     # are never downloaded and existing ones are removed from the working tree
     if [ -n "$SPARSE_PATHS" ]; then
-      git -C "$path" sparse-checkout init --cone 2>/dev/null || true
-      # shellcheck disable=SC2086
-      git -C "$path" sparse-checkout set $SPARSE_PATHS || true
+      if [ "$path" = "sources/sap-tutorials" ]; then
+        # Only *.md files are indexed; a cone-mode 'tutorials' path also downloads
+        # ~10.5k media files. Use a single non-cone gitignore-style pattern.
+        git -C "$path" sparse-checkout set --no-cone '/tutorials/**/*.md' || true
+      else
+        git -C "$path" sparse-checkout init --cone 2>/dev/null || true
+        # shellcheck disable=SC2086
+        git -C "$path" sparse-checkout set $SPARSE_PATHS || true
+      fi
     fi
     # Limit origin to a single branch and fetch shallow
     git -C "$path" config --unset-all remote.origin.fetch >/dev/null 2>&1 || true
@@ -213,6 +225,11 @@ while IFS= read -r line; do
     if [ -n "$SPARSE_PATHS" ]; then
       git -C "$path" gc --prune=now --quiet 2>/dev/null || true
     fi
+  fi
+
+  if [ "$path" = "sources/sap-tutorials" ] && [ ! -d "$path/tutorials" ]; then
+    printf 'sap-tutorials checkout incomplete: tutorials/ missing\n' >&2
+    exit 1
   fi
 
   # Update children inside the selected source. Running this from the project

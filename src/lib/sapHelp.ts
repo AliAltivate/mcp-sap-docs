@@ -271,11 +271,22 @@ export async function searchSapHelp(query: string, version?: string, product?: s
       global.sapHelpSearchCache = new Map();
     }
     results.forEach((hit, index) => {
+      const cacheSet = (key: string, value: typeof hit) => {
+        const cache = global.sapHelpSearchCache!;
+        if (!cache.has(key)) {
+          while (cache.size >= 200) {
+            const oldest = cache.keys().next().value;
+            if (oldest === undefined) break;
+            cache.delete(oldest);
+          }
+        }
+        cache.set(key, value);
+      };
       const helpId = deriveSapHelpId(hit, index);
-      global.sapHelpSearchCache!.set(helpId, hit);
+      cacheSet(helpId, hit);
       const loio = validLoio(hit.loio);
       if (loio) {
-        global.sapHelpSearchCache!.set(loio, hit);
+        cacheSet(loio, hit);
       }
     });
 
