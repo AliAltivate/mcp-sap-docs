@@ -576,13 +576,13 @@ export async function getSapHelpContentByUrl(url: string): Promise<string> {
   const u = new URL(url, BASE);
   if (u.hostname.toLowerCase() !== "help.sap.com") {
     throw new Error(
-      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.href}`
+      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.origin}${u.pathname}`
     );
   }
   const parts = u.pathname.split("/").filter(Boolean);
   if (parts[0] !== "docs" || parts.length < 4) {
     throw new Error(
-      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.href}`
+      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.origin}${u.pathname}`
     );
   }
 

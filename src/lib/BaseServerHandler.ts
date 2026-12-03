@@ -49,7 +49,7 @@ import {
 } from "./ui5LibDiff/index.js";
 
 import { SearchResponse } from "./types.js";
-import { logger } from "./logger.js";
+import { logger, redactUrlForLog } from "./logger.js";
 import { search } from "./search.js";
 import { CONFIG } from "./config.js";
 import { loadMetadata, getDocUrlConfig } from "./metadata.js";
@@ -1915,7 +1915,7 @@ RETURNS (JSON):
 
       if (name === "sap_help_fetch_url") {
         const { url } = args as { url: string };
-        const timing = logger.logToolStart(name, url, clientMetadata);
+        const timing = logger.logToolStart(name, redactUrlForLog(String(url ?? '')), clientMetadata);
         try {
           const content = await getSapHelpContentByUrl(url);
           const document: DocumentResult = {
