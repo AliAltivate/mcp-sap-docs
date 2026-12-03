@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, afterAll } from "vitest";
-import { existsSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import { existsSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "fs";
 import { execSync, execFileSync, spawnSync } from "child_process";
 import { tmpdir } from "os";
 import path from "path";
@@ -332,5 +332,33 @@ describe('check-tutorials-complete.sh', () => {
     const result = run(dir);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('git tracks no');
+  });
+
+  it('is wired into setup.sh and the Dockerfile so a failed check stops the build', () => {
+    const setup = readFileSync('setup.sh', 'utf8');
+    expect(setup).toContain('set -euo pipefail');
+
+    const setupCalls = setup
+      .split('\n')
+      .filter((line) => line.includes('check-tutorials-complete.sh'));
+    expect(setupCalls.length).toBeGreaterThanOrEqual(1);
+    for (const line of setupCalls) {
+      expect(line).toMatch(/^\s*sh scripts\/check-tutorials-complete\.sh "\$path"\s*$/);
+    }
+
+    const docker = readFileSync('Dockerfile', 'utf8');
+    const dockerCalls = docker
+      .split('\n')
+      .filter((line) => line.includes('check-tutorials-complete.sh'));
+    expect(dockerCalls.length).toBeGreaterThanOrEqual(1);
+    for (const line of dockerCalls) {
+      expect(line).toMatch(/sh scripts\/check-tutorials-complete\.sh "\$path" \|\| exit 1;/);
+      expect(line).not.toContain('|| true');
+    }
+
+    const completeDir = makeRepo(fullRepoFiles);
+    expect(run(completeDir).status).toBe(0);
+    rmSync(path.join(completeDir, 'tutorials/a/a.md'));
+    expect(run(completeDir).status).not.toBe(0);
   });
 });
