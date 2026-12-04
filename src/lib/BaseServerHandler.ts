@@ -31,7 +31,7 @@ import {
   readDocumentationResource,
   searchCommunity
 } from "./localDocs.js";
-import { getSapHelpDocument } from "./sapHelp.js";
+import { getSapHelpDocument, getSapHelpContentByUrl } from "./sapHelp.js";
 import { buildLiqlSearchUrl } from "./communityBestMatch.js";
 import { lintAbapCode, LintResult } from "./abaplint.js";
 import { searchFeatureMatrix, SearchFeatureMatrixResult, getFeatureMatrixCacheStats } from "./softwareHeroes/index.js";
@@ -49,7 +49,7 @@ import {
 } from "./ui5LibDiff/index.js";
 
 import { SearchResponse } from "./types.js";
-import { logger } from "./logger.js";
+import { logger, redactUrlForLog } from "./logger.js";
 import { search } from "./search.js";
 import { CONFIG } from "./config.js";
 import { loadMetadata, getDocUrlConfig } from "./metadata.js";
@@ -238,11 +238,11 @@ export class BaseServerHandler {
         tools: [
           {
             name: "search",
-            description: `SEARCH ABAP/RAP DOCUMENTATION: search(query="search terms")
+            description: `SEARCH ${getVariantName() === "sap-docs" ? "SAP" : "ABAP/RAP"} DOCUMENTATION: search(query="search terms")
 
 FUNCTION NAME: search
 
-Unified search for ABAP + RAP development documentation. It searches across curated OFFLINE sources (fast, deterministic) and can also include ONLINE sources (best-effort, 10s timeout per source) when enabled.
+Unified search for ${getVariantName() === "sap-docs" ? "SAP development documentation, including UI5, CAP, BTP services, Cloud SDK, AI, ABAP, and RAP" : "ABAP + RAP development documentation"}. It searches across curated OFFLINE sources (fast, deterministic) and can also include ONLINE sources (best-effort, 10s timeout per source) when enabled.
 
 Use this to discover the best document IDs, then call \`fetch(id=...)\` to retrieve full content.
 
@@ -258,6 +258,18 @@ Reference & guidance (not sample-heavy):
 • dsag-abap-leitfaden (offline): DSAG ABAP Leitfaden (German) with ABAP development guidelines and best practices.
 • btp-cloud-platform (offline): SAP Business Technology Platform documentation - concepts, getting started, development, extensions, administration, security.
 • sap-artificial-intelligence (offline): SAP AI Core and SAP AI Launchpad documentation.
+${getVariantName() === "sap-docs" ? `
+Additional SAP Docs sources (use these IDs with the sources filter):
+• btp-connectivity: Destinations, Cloud Connector, HTTP/RFC, and principal propagation.
+• cloud-sdk-python, cloud-sdk-ai-python: Python BTP and AI SDK reference and examples.
+• odata-vocabularies: SAP annotation terms and types for Fiori elements, CAP, and RAP.
+• btp-cloud-identity-services, btp-cloud-identity-integration: IAS/IPS, trust, and provisioning.
+• btp-integration-suite, btp-event-mesh: Integration flows, adapters, scripting, API Management, and events.
+• btp-job-scheduling-service, btp-cloud-logging: Scheduled jobs and observability.
+• btp-business-application-studio: Dev spaces, development, and troubleshooting.
+• btp-continuous-integration-and-delivery, btp-cloud-transport-management: Pipelines and transports.
+• sap-tutorials-ai, sap-tutorials-hana, sap-tutorials-integration: Curated official tutorials with prerequisites, code, and published source links. Use these for worked examples; use the SDK/product sources for reference details.
+` : ""}
 
 Sample-heavy OFFLINE sources (controlled by \`includeSamples\`; great for implementation, can dominate broad queries):
 • abap-cheat-sheets (offline, samples): Many practical ABAP/RAP snippets; quick “how-to” reference.
@@ -280,7 +292,7 @@ NOTE ABOUT \`abapFlavor\`:
   - CAP / UI5 / Fiori → leave "auto". The OFFLINE corpus is the authoritative source for these; note the online SAP Help leg is NOT scoped for them (no abapFlavor/product fit yet), so it may still contribute some off-topic or low-value SAP Help hits.
 
 PARAMETERS:
-• query (required): Search terms. Be specific and use technical ABAP/RAP terminology.
+• query (required): Search terms. Be specific and include the product and technical terminology.
 • k (optional, default=50): Number of results to return.
 • includeOnline (optional, default=true): Keep this ON for best answers. Only set to false if online search is blocked/slow/unreliable in your environment OR you explicitly want OFFLINE-only sources.
 • includeSamples (optional, default=true): Includes sample-heavy offline sources (repos, showcases, cheat sheets). If results are flooded by examples and you want more conceptual/reference docs, set to false. Turn it on when you want implementation/code.
@@ -319,7 +331,7 @@ ESCALATION: If search returns no useful results (especially for specific error m
               properties: {
                 query: {
                   type: "string",
-                  description: "Search terms for ABAP/RAP documentation, in ENGLISH (corpus is primarily English). Be specific and use technical terms."
+                  description: "Search terms for SAP documentation, in ENGLISH (corpus is primarily English). Be specific and include the product and technical terms."
                 },
                 k: {
                   type: "number",
@@ -347,7 +359,7 @@ ESCALATION: If search returns no useful results (especially for specific error m
                 sources: {
                   type: "array",
                   items: { type: "string" },
-                  description: "Optional: specific source IDs to search. If not provided, searches all ABAP sources."
+                  description: "Optional: specific source IDs to search. If not provided, searches all sources configured for the active profile."
                 },
                 version: {
                   type: "string",
@@ -384,6 +396,31 @@ ESCALATION: If search returns no useful results (especially for specific error m
               },
               required: ["results"],
               additionalProperties: true
+            }
+          },
+          {
+            name: "sap_help_fetch_url",
+            description: `FETCH SAP HELP PAGE BY URL: sap_help_fetch_url(url="https://help.sap.com/docs/...")
+
+FUNCTION NAME: sap_help_fetch_url
+
+RETRIEVES: Full page content from any SAP Help Portal URL
+ACCEPTS: Direct https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html URLs
+USE WHEN: You have a specific help.sap.com link and want its content without searching first.
+
+EXAMPLE:
+  sap_help_fetch_url(url="https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/1234abc/5678def.html")
+
+NOTE: Only works for /docs/ pages. Overview/landing pages without a FILE.html part are not supported.`,
+            inputSchema: {
+              type: "object",
+              properties: {
+                url: {
+                  type: "string",
+                  description: "Full SAP Help Portal URL. Must be a /docs/PRODUCT/DELIVERABLE/FILE.html page."
+                }
+              },
+              required: ["url"]
             }
           },
           {
@@ -919,7 +956,7 @@ WORKFLOW:
 Search SAP released objects from the official SAP API Release State repository (SAP/abap-atc-cr-cv-s4hc).
 
 Use this tool when you need to:
-• Find which SAP objects (classes, interfaces, tables, CDS views, function groups, BAdIs, etc.) are available and released for a given topic or application area
+• Find which SAP objects (classes, interfaces, tables, CDS views, function modules, BAdIs, etc.) are available and released for a given topic or application area
 • Discover released APIs in a specific application component (e.g., MM-PUR, FI-GL, SD-SLS)
 • Browse what objects exist in a system type (S/4HANA Cloud Public, BTP ABAP, Private Cloud)
 • Filter by Clean Core compliance level: A=Released APIs only, B=includes Classic APIs, C=includes internal/stable, D=all objects
@@ -931,14 +968,17 @@ PARAMETERS:
 • query (optional): Object name or keyword to search (e.g. "CL_ABAP_REGEX", "purchase order", "MM")
 • system_type (optional, default: "public_cloud"): "public_cloud" | "btp" | "private_cloud" | "on_premise"
 • clean_core_level (optional, default: "A"): "A" | "B" | "C" | "D" — cumulative: B includes A+B, C includes A+B+C
-• object_type (optional): TADIR type filter, e.g. "CLAS", "INTF", "TABL", "DDLS"
+• object_type (optional): Actual or TADIR type, e.g. "FUNC", "BADI_DEF", "CDS_STOB", "CLAS", "DDLS", "FUGR"
 • app_component (optional): Application component prefix, e.g. "MM-PUR", "FI-GL"
 • state (optional): "released" | "deprecated" | "classicAPI" | "stable" | "notToBeReleased" | "noAPI"
 • limit (optional, default: 25, max: 100): Number of results per page
 • offset (optional, default: 0): Pagination offset
 
 RETURNS (JSON with):
-• objects: Array of SAP objects with objectType, objectName, state, cleanCoreLevel, applicationComponent, softwareComponent
+• objects: Array of SAP objects containing:
+  - objectType, objectName: Actual identity (TADIR identity for legacy records)
+  - tadirObject, tadirObjName: Original TADIR container when available; also searchable
+  - state, cleanCoreLevel, applicationComponent, softwareComponent
 • total: Total matching count
 • hasMore: Whether more results exist
 • nextOffset: Offset to use for next page
@@ -963,7 +1003,7 @@ ${contextNote}`,
                   },
                   object_type: {
                     type: "string",
-                    description: "TADIR object type filter, e.g. CLAS, INTF, TABL, DDLS, FUGR, BDEF, SRVD."
+                    description: "Actual or TADIR object type filter, e.g. FUNC, BADI_DEF, CDS_STOB, CLAS, DDLS, FUGR."
                   },
                   app_component: {
                     type: "string",
@@ -996,7 +1036,9 @@ ${contextNote}`,
             name: "sap_get_object_details",
             description: `GET SAP OBJECT DETAILS: sap_get_object_details(object_type="CLAS", object_name="CL_ABAP_REGEX")
 
-Get complete release state details for a specific SAP object by its TADIR type and name.
+Get complete release state details by actual object type and name, with TADIR fallback for compatibility.
+A TADIR container can contain multiple objects; use the actual type/name to select a specific member.
+A TADIR lookup returns one member. To list all members, use sap_search_objects with its TADIR type as object_type, name as query, and clean_core_level="D".
 
 Use this tool when you:
 • Know a specific SAP object name and need to verify if it is released/deprecated/internal
@@ -1010,14 +1052,16 @@ Clean Core levels: A=Released API (safe for cloud/BTP), B=Classic API (on-premis
 Optionally pass target_clean_core_level to receive an explicit compliance verdict for that object.
 
 PARAMETERS:
-• object_type (required): TADIR type, e.g. "CLAS", "TABL", "INTF", "DDLS", "FUGR"
+• object_type (required): Actual or TADIR type, e.g. "FUNC", "BADI_DEF", "CDS_STOB", "CLAS", "DDLS", "FUGR"
 • object_name (required): Exact object name, e.g. "CL_ABAP_REGEX", "EKKO", "IF_OS_TRANSACTION"
 • system_type (optional, default: "public_cloud"): "public_cloud" | "btp" | "private_cloud" | "on_premise"
 • target_clean_core_level (optional): "A" or "B" — receive a compliance verdict against this target
 
 RETURNS (JSON with):
 • found: boolean
-• objectType, objectName, state, cleanCoreLevel, cleanCoreLevelLabel
+• objectType, objectName: Actual identity (TADIR identity for legacy records)
+• tadirObject, tadirObjName: Original TADIR container identity when available
+• state, cleanCoreLevel, cleanCoreLevelLabel
 • applicationComponent, softwareComponent
 • successor: successor classification and recommended replacement objects
 • successorObjects: full details of successor objects (if available in the dataset)
@@ -1027,7 +1071,7 @@ RETURNS (JSON with):
               properties: {
                 object_type: {
                   type: "string",
-                  description: "TADIR object type, e.g. CLAS, TABL, INTF, DDLS, FUGR, BDEF."
+                  description: "Actual or TADIR object type, e.g. FUNC, BADI_DEF, CDS_STOB, CLAS, DDLS, FUGR."
                 },
                 object_name: {
                   type: "string",
@@ -1348,7 +1392,7 @@ RETURNS (JSON):
           // deliverable build) resolved during fetch — surface it as metadata instead of
           // the generic, hardcoded `source: 'abap-docs'` path used for offline docs.
           if (library_id.startsWith('sap-help-')) {
-            const { text, citation } = await getSapHelpDocument(library_id);
+            const { text, citation, truncation } = await getSapHelpDocument(library_id);
 
             if (!text) {
               logger.logToolSuccess(name, timing.requestId, timing.startTime, 0);
@@ -1371,7 +1415,11 @@ RETURNS (JSON):
                 language: citation.language,
                 deliverableId: citation.deliverableId,
                 buildNo: citation.buildNo,
-                contentLength: text.length
+                contentLength: text.length,
+                // Present only when the document was shortened. Consumers need
+                // this to know the text is a beginning and an ending, not the
+                // whole document — the prose notice alone is easy to miss.
+                ...(truncation ? { truncation } : {})
               }
             };
 
@@ -1383,7 +1431,8 @@ RETURNS (JSON):
             return createDocumentResponse(document);
           }
 
-          const text = await fetchLibraryDocumentation(library_id, topic);
+          const fetched = await fetchLibraryDocumentation(library_id, topic);
+          const text = fetched?.text;
 
           if (!text) {
             logger.logToolSuccess(name, timing.requestId, timing.startTime, 0);
@@ -1402,12 +1451,15 @@ RETURNS (JSON):
             id: library_id,
             title: library_id.replace(/^\//, '').replace(/\//g, ' > ') + (topic ? ` (${topic})` : ''),
             text: text,
-            url: fetchedSourceUrl || docUrl || `#${library_id}`,
+            url: fetched.url || fetchedSourceUrl || docUrl || `#${library_id}`,
             metadata: {
               source: 'abap-docs',
               library: library_id,
               topic: topic || undefined,
-              contentLength: text.length
+              contentLength: text.length,
+              // Community posts and SAP Help pages can be shortened; offline
+              // documents never are.
+              ...(fetched.truncation ? { truncation: fetched.truncation } : {})
             }
           };
           
@@ -1861,6 +1913,29 @@ RETURNS (JSON):
         }
       }
 
+      if (name === "sap_help_fetch_url") {
+        const { url } = args as { url: string };
+        const timing = logger.logToolStart(name, redactUrlForLog(String(url ?? '')), clientMetadata);
+        try {
+          const content = await getSapHelpContentByUrl(url);
+          const document: DocumentResult = {
+            id: url,
+            title: `SAP Help Page (${url})`,
+            text: content,
+            url,
+            metadata: { source: "sap-help", contentLength: content.length }
+          };
+          logger.logToolSuccess(name, timing.requestId, timing.startTime, 1, { contentLength: content.length });
+          return createDocumentResponse(document);
+        } catch (error) {
+          logger.logToolError(name, timing.requestId, timing.startTime, error);
+          return createErrorResponse(
+            `Could not fetch SAP Help page. Ensure the URL is a /docs/PRODUCT/DELIVERABLE/FILE.html page. Error: ${(error as Error).message}`,
+            timing.requestId
+          );
+        }
+      }
+
       throw new Error(`Unknown tool: ${name}`);
     });
   }
@@ -2219,7 +2294,7 @@ Please provide more details about your specific issue, and I'll search for relev
             throw new Error("Missing docId in resource URI.");
           }
           const docId = decodeURIComponent(encodedId);
-          const text = await fetchLibraryDocumentation(docId);
+          const text = (await fetchLibraryDocumentation(docId))?.text;
           if (!text) {
             throw new Error(`Document not found: ${docId}`);
           }
@@ -2242,7 +2317,7 @@ Please provide more details about your specific issue, and I'll search for relev
           }
           const libraryId = libraryIdRaw.startsWith("/") ? libraryIdRaw : `/${libraryIdRaw}`;
           const topic = topicParts.length ? decodeURIComponent(topicParts.join("/")) : "";
-          const text = await fetchLibraryDocumentation(libraryId, topic);
+          const text = (await fetchLibraryDocumentation(libraryId, topic))?.text;
           if (!text) {
             throw new Error(`Library not found: ${libraryId}`);
           }

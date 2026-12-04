@@ -3,8 +3,9 @@
 
 # ============ Build Stage ============
 FROM node:22-slim AS builder
+# CPU inference uses the binaries bundled with onnxruntime-node.
+ARG ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 ARG MCP_VARIANT=sap-docs
-ARG BUILD_EMBEDDINGS=true
 ENV MCP_VARIANT=${MCP_VARIANT}
 
 # Install git (required for submodules)
@@ -17,8 +18,10 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install all dependencies (including dev for build)
-RUN npm ci
+# Install all dependencies (including dev for build). The download cache is not
+# needed afterwards and would otherwise bloat max-mode build cache exports.
+RUN npm ci --no-audit --no-fund && \
+    rm -rf /root/.npm
 
 # Copy source code
 COPY . .
@@ -46,11 +49,12 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
         sources/sapui5-docs)                 echo 'docs';; \
         sources/openui5)                     echo 'src';; \
         sources/wdi5)                        echo 'docs';; \
+        sources/sap-tutorials)               echo 'tutorials';; \
         sources/ui5-tooling)                 echo 'docs';; \
         sources/cloud-mta-build-tool)        echo 'docs';; \
         sources/ui5-webcomponents)           echo 'docs';; \
-        sources/cloud-sdk)                   echo 'docs-js docs-java';; \
-        sources/cloud-sdk-ai)                echo 'docs-js docs-java';; \
+        sources/cloud-sdk)                   echo 'docs-js docs-java docs-python';; \
+        sources/cloud-sdk-ai)                echo 'docs-js docs-java docs-python';; \
         sources/ui5-cc-spreadsheetimporter)  echo 'docs';; \
         sources/dsag-abap-leitfaden)         echo 'docs';; \
         sources/abap-docs)                   echo 'docs';; \
@@ -59,6 +63,16 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
         sources/terraform-provider-btp)      echo 'docs';; \
         sources/abap-atc-cr-cv-s4hc)         echo 'src';; \
         sources/architecture-center)         echo 'docs';; \
+        sources/btp-business-application-studio) echo 'docs';; \
+        sources/btp-cloud-identity-services) echo 'docs';; \
+        sources/btp-cloud-identity-services-system-integration-guide) echo 'docs';; \
+        sources/btp-cloud-logging) echo 'docs';; \
+        sources/btp-cloud-transport-management) echo 'docs';; \
+        sources/btp-connectivity) echo 'docs';; \
+        sources/btp-continuous-integration-and-delivery) echo 'docs';; \
+        sources/btp-integration-suite) echo 'docs/ISuite_Integrations_APIs docs/ISuite_Event_Mesh';; \
+        sources/btp-job-scheduling-service) echo 'docs';; \
+        sources/odata-vocabularies) echo 'vocabularies';; \
         *)                                   echo '';; \
       esac)"; \
       if [ -n "$sparse" ]; then \
@@ -69,8 +83,13 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
           GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-tags --single-branch --depth 1 --no-checkout --branch "$_cb" "$url" "$path" || true; \
         }; \
         if [ -d "$path/.git" ]; then \
-          git -C "$path" sparse-checkout init --cone; \
-          git -C "$path" sparse-checkout set $sparse; \
+          if [ "$path" = sources/sap-tutorials ]; then \
+            git -C "$path" sparse-checkout init --no-cone; \
+            git -C "$path" sparse-checkout set '/tutorials/**/*.md'; \
+          else \
+            git -C "$path" sparse-checkout init --cone; \
+            git -C "$path" sparse-checkout set $sparse; \
+          fi; \
           GIT_LFS_SKIP_SMUDGE=1 git -C "$path" checkout "$_cb" || true; \
         fi; \
       else \
@@ -78,6 +97,9 @@ RUN printf '%s\n' "${MCP_VARIANT}" > .mcp-variant && \
           echo "clone failed for $path on branch $branch, retrying with master"; \
           GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-tags --single-branch --depth 1 --branch master "$url" "$path" || true; \
         }; \
+      fi; \
+      if [ "$path" = sources/sap-tutorials ]; then \
+        sh scripts/check-tutorials-complete.sh "$path" || exit 1; \
       fi; \
     done && \
     for path in $SUBMODULE_PATHS; do \
@@ -98,8 +120,9 @@ RUN UI5_LIB_DIFF_ENABLED="$(node --input-type=module -e ' \
       npm run download:ui5-lib-diff; \
     fi
 
-# Build TypeScript and the local search corpus. Semantic embeddings are useful
-# for query quality, but can be disabled for a smaller/faster CF image.
+# Build TypeScript and the local corpus. Optional embedding artifacts support
+# explicit positive EMBEDDING_WEIGHT; runtime ranking remains lexical by default.
+ARG BUILD_EMBEDDINGS=true
 RUN if [ "$BUILD_EMBEDDINGS" = "false" ]; then \
       npm run build:fts-only; \
     else \
@@ -116,8 +139,9 @@ RUN find sources -name .git -type d -prune -exec rm -rf {} + && \
 
 # ============ Production Stage ============
 FROM node:22-slim AS production
+# CPU inference uses the binaries bundled with onnxruntime-node.
+ARG ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 ARG MCP_VARIANT=sap-docs
-ARG BUILD_EMBEDDINGS=true
 ENV MCP_VARIANT=${MCP_VARIANT}
 LABEL org.opencontainers.image.source="https://github.com/marianfoo/mcp-sap-docs"
 
@@ -131,9 +155,11 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install production dependencies only
-RUN npm ci --omit=dev
-RUN if [ "$BUILD_EMBEDDINGS" = "false" ]; then \
+# Install production dependencies and prune embedding-only packages in the same
+# layer. Removing them later would leave their bytes in the install layer.
+ARG BUILD_EMBEDDINGS=true
+RUN npm ci --omit=dev --no-audit --no-fund && \
+    if [ "$BUILD_EMBEDDINGS" = "false" ]; then \
       rm -rf \
         node_modules/@huggingface \
         node_modules/@img \
@@ -141,19 +167,22 @@ RUN if [ "$BUILD_EMBEDDINGS" = "false" ]; then \
         node_modules/onnxruntime-node \
         node_modules/onnxruntime-web \
         node_modules/sharp; \
-    fi
+    fi && \
+    rm -rf /root/.npm
+
+# Create the non-root user before copying, so the artifacts land with the right
+# owner. A `chown -R /app` afterwards rewrites every file's metadata, which on an
+# overlay filesystem copies node_modules, sources and dist into one more layer.
+# node_modules stays root-owned: it is only read at runtime.
+RUN useradd -r -u 1001 mcpuser && chown mcpuser:mcpuser /app
 
 # Copy built artifacts from builder
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/docs ./docs
-COPY --from=builder /app/sources ./sources
-COPY --from=builder /app/config ./config
-COPY --from=builder /app/src/metadata.json ./src/metadata.json
-COPY --from=builder /app/.mcp-variant ./.mcp-variant
-
-# Create non-root user for security
-RUN useradd -r -u 1001 mcpuser && \
-    chown -R mcpuser:mcpuser /app
+COPY --from=builder --chown=mcpuser:mcpuser /app/dist ./dist
+COPY --from=builder --chown=mcpuser:mcpuser /app/docs ./docs
+COPY --from=builder --chown=mcpuser:mcpuser /app/sources ./sources
+COPY --from=builder --chown=mcpuser:mcpuser /app/config ./config
+COPY --from=builder --chown=mcpuser:mcpuser /app/src/metadata.json ./src/metadata.json
+COPY --from=builder --chown=mcpuser:mcpuser /app/.mcp-variant ./.mcp-variant
 
 USER mcpuser
 
@@ -164,6 +193,7 @@ EXPOSE 3122 3124
 ENV NODE_ENV=production
 ENV MCP_PORT=3122
 ENV MCP_HOST=0.0.0.0
+# Preloading also requires an explicit positive runtime EMBEDDING_WEIGHT.
 ENV MCP_PRELOAD_EMBEDDINGS=${BUILD_EMBEDDINGS}
 
 # Health check

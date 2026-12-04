@@ -3,7 +3,17 @@
 // The previous HTML-scraping approach was blocked by AWS WAF bot detection.
 
 import { CONFIG } from "./config.js";
-import { truncateContent } from "./truncate.js";
+import { communityHtmlToMarkdown } from "./communityMarkdown.js";
+import { truncateContent, type TruncationInfo } from "./truncate.js";
+
+/** A retrieved post together with what happened to it on the way out. */
+export interface CommunityPostContent {
+  content: string;
+  /** Kept separately so a small text limit cannot remove the citation. */
+  url: string;
+  /** Present only when the post had to be shortened. */
+  truncation?: TruncationInfo;
+}
 
 export interface BestMatchHit {
   title: string;
@@ -68,16 +78,22 @@ export function normalizeCommunityUrl(url?: string, postId?: string): string {
  * Returns topic-level messages only (depth=0) to avoid reply noise.
  */
 export function buildLiqlSearchUrl(query: string, limit = 20, subjectOnly = false, minKudos = 0): string {
-  const escaped = query.replace(/'/g, "\\'");
+  // LiQL escapes a quote by doubling it; a backslash is a plain character there.
+  const escaped = query.replace(/'/g, "''");
+  // Tool arguments are not type-checked at runtime: force integers before pasting them into the query.
+  // Kudos are integers: round up to preserve the meaning of a fractional minimum.
+  const kudos = Math.ceil(Number(minKudos));
+  const requestedLimit = Math.trunc(Number(limit));
+  const max = Number.isSafeInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : 20;
   const matchClause = subjectOnly
     ? `subject MATCHES '${escaped}'`
     : `(subject MATCHES '${escaped}' OR body MATCHES '${escaped}')`;
-  const kudosClause = minKudos > 0 ? ` AND kudos.sum(weight) >= ${minKudos}` : "";
+  const kudosClause = Number.isSafeInteger(kudos) && kudos > 0 ? ` AND kudos.sum(weight) >= ${kudos}` : "";
   const liql = [
     "SELECT id, subject, search_snippet, post_time, view_href, kudos.sum(weight)",
     "FROM messages",
     `WHERE ${matchClause} AND depth = 0${kudosClause}`,
-    `LIMIT ${limit}`,
+    `LIMIT ${max}`,
   ].join(" ");
   return `${LIQL_BASE}?q=${encodeURIComponent(liql)}`;
 }
@@ -88,6 +104,7 @@ async function executeLiqlSearch(url: string, userAgent?: string): Promise<any[]
       Accept: "application/json",
       "User-Agent": userAgent || "sap-docs-mcp/1.0 (LiQLSearch)",
     },
+    signal: AbortSignal.timeout(CONFIG.SAP_COMMUNITY_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -158,8 +175,13 @@ export async function searchCommunityBestMatch(
   console.log(`[SAP Community] LiQL broad (subject+body): query="${query}" minKudos=${minKudos}`);
   const broadSearch = executeLiqlSearch(broadUrl, userAgent);
 
-  const termResults = await Promise.all(termSearches);
-  const broadItems = await broadSearch;
+  // allSettled: one slow or failed search must not discard the others. Fail only if every search failed,
+  // so an outage is not mistaken for "no results".
+  const settled = await Promise.allSettled([broadSearch, ...termSearches]);
+  const failed = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed.length === settled.length) throw failed[0].reason;
+  for (const r of failed) console.warn("[SAP Community] LiQL search failed, continuing with the rest:", r.reason);
+  const [broadItems, ...termResults] = settled.map(r => (r.status === "fulfilled" ? r.value : []));
 
   for (const items of termResults) allItems.push(...items);
   allItems.push(...broadItems);
@@ -199,7 +221,7 @@ export async function searchAndGetTopPosts(
   query: string, 
   topN: number = 3,
   opts: Options = {}
-): Promise<{ search: BestMatchHit[], posts: { [id: string]: string } }> {
+): Promise<{ search: BestMatchHit[], posts: { [id: string]: CommunityPostContent } }> {
   // First, search for posts
   const searchResults = await searchCommunityBestMatch(query, { ...opts, limit: Math.max(topN, opts.limit || 20) });
   
@@ -219,8 +241,8 @@ export async function searchAndGetTopPosts(
 }
 
 // Batch retrieve multiple posts using LiQL API
-export async function getCommunityPostsByIds(postIds: string[], userAgent?: string): Promise<{ [id: string]: string }> {
-  const results: { [id: string]: string } = {};
+export async function getCommunityPostsByIds(postIds: string[], userAgent?: string): Promise<{ [id: string]: CommunityPostContent }> {
+  const results: { [id: string]: CommunityPostContent } = {};
   
   if (postIds.length === 0) {
     return results;
@@ -241,7 +263,8 @@ export async function getCommunityPostsByIds(postIds: string[], userAgent?: stri
       headers: {
         'Accept': 'application/json',
         'User-Agent': userAgent || 'sap-docs-mcp/1.0 (BatchRetrieval)'
-      }
+      },
+      signal: AbortSignal.timeout(CONFIG.SAP_COMMUNITY_TIMEOUT_MS)
     });
 
     if (!response.ok) {
@@ -259,6 +282,17 @@ export async function getCommunityPostsByIds(postIds: string[], userAgent?: stri
     for (const post of data.data.items) {
       const postDate = post.post_time ? new Date(post.post_time).toLocaleDateString() : 'Unknown';
       const postUrl = normalizeCommunityUrl(post.view_href, String(post.id || ""));
+
+      // Convert only the HTML body, then frame and truncate the outgoing Markdown.
+      const html = post.body || post.search_snippet || "";
+      let body: string;
+      try {
+        body = communityHtmlToMarkdown(html);
+      } catch (error) {
+        // One unsupported body must not discard this post or the rest of a batch.
+        console.warn(`[SAP Community] Markdown conversion failed for post ${post.id}; returning HTML.`, error);
+        body = `> Markdown conversion failed; original HTML is shown below.\n\n${html}`;
+      }
       
       const fullContent = `# ${post.subject}
 
@@ -268,15 +302,18 @@ export async function getCommunityPostsByIds(postIds: string[], userAgent?: stri
 
 ---
 
-${post.body || post.search_snippet}
+${body}
 
 ---
 
 *This content is from the SAP Community and represents community knowledge and experiences.*`;
 
-      // Apply intelligent truncation if content is too large
+      // Apply intelligent truncation if content is too large. The truncation facts
+      // travel with the content so the tool can report the loss instead of
+      // leaving the consumer to parse the prose notice.
       const truncationResult = truncateContent(fullContent);
-      results[post.id] = truncationResult.content;
+      const { content, ...truncation } = truncationResult;
+      results[post.id] = truncation.wasTruncated ? { content, url: postUrl, truncation } : { content, url: postUrl };
     }
 
     return results;
@@ -287,13 +324,13 @@ ${post.body || post.search_snippet}
 }
 
 // Single post retrieval using LiQL API
-export async function getCommunityPostById(postId: string, userAgent?: string): Promise<string | null> {
+export async function getCommunityPostById(postId: string, userAgent?: string): Promise<CommunityPostContent | null> {
   const results = await getCommunityPostsByIds([postId], userAgent);
   return results[postId] || null;
 }
 
 // Retrieve a community post by its URL, extracting the post ID and using the LiQL API
-export async function getCommunityPostByUrl(postUrl: string, userAgent?: string): Promise<string | null> {
+export async function getCommunityPostByUrl(postUrl: string, userAgent?: string): Promise<CommunityPostContent | null> {
   const postId = extractPostId(postUrl);
   if (!postId) {
     console.warn(`[SAP Community] Could not extract post ID from URL: ${postUrl}`);

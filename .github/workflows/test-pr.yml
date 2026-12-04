@@ -1,28 +1,59 @@
 name: Test PR
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
+# Hosted runners build and exercise embeddings on CPU.
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 jobs:
+  source-setup:
+    name: Source setup (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: 'npm'
+    - run: npm ci
+    - name: Reproduce fresh and repeated source setup with real local Git repositories
+      run: node --test test/setup-submodules.test.mjs
+    - name: Verify the recorded Open UX pin and real generated documentation
+      shell: bash
+      run: |
+        git -c core.longpaths=true submodule update --init --depth 1 -- sources/open-ux-tools
+        npm run build:fts-only
+        node --test test/openux-pinned-source.test.mjs
+
   test:
     runs-on: ubuntu-latest
     
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
-      with:
-        submodules: recursive
         
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '22'
         cache: 'npm'
         
     - name: Install dependencies
       run: npm ci
+
+    - name: Check critical production advisories
+      run: npm audit --package-lock-only --omit=dev --audit-level=critical
       
     - name: Setup submodules and build with database verification
       run: |
@@ -63,6 +94,7 @@ jobs:
         # setup.sh already built and verified docs.sqlite above. Run tests
         # against that database so PR checks do not rebuild embeddings twice.
         npm run test:url-generation
+        npm run test:sap-objects
         npm run test:discovery-center
         npm run test:integration:run
         

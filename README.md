@@ -1,6 +1,25 @@
 # MCP SAP Docs (Upstream)
 
-An MCP server that gives AI assistants (Claude, Cursor, ChatGPT, etc.) access to SAP documentation through a unified search and fetch interface. It combines a local full-text + semantic index over git-cloned SAP docs with optional live queries to SAP Help, SAP Community, and Software Heroes — all exposed as MCP tools.
+An MCP server that gives AI assistants (Claude, Cursor, ChatGPT, etc.) access to SAP documentation through a unified search and fetch interface. It combines local full-text search and optional semantic ranking over git-cloned SAP docs with optional live queries to SAP Help, SAP Community, and Software Heroes — all exposed as MCP tools.
+
+## Install
+
+[![Add to Werkbank][werkbank-badge]][werkbank-install]
+
+Or add it to any MCP client that supports streamable HTTP:
+
+```json
+{
+  "mcpServers": {
+    "sap-docs": {
+      "type": "http",
+      "url": "https://mcp-sap-docs.marianzeis.de/mcp"
+    }
+  }
+}
+```
+
+No API key or login required — the server is public and read-only.
 
 ## Public Hosted Endpoint
 
@@ -44,6 +63,25 @@ An MCP server that gives AI assistants (Claude, Cursor, ChatGPT, etc.) access to
 | `architecture-center` | SAP Architecture Center reference architectures and guidance |
 | `wdi5` | wdi5 (WebdriverIO + UI5) testing framework documentation |
 
+### Additional SAP Docs sources
+
+The `sap-docs` profile also indexes the following official documentation. These sources use the existing Markdown/MDX pipeline and link to their upstream files.
+
+| Source IDs | Coverage |
+|------------|----------|
+| `btp-connectivity` | Destinations, Cloud Connector, principal propagation, HTTP/RFC |
+| `cloud-sdk-python`, `cloud-sdk-ai-python` | Python BTP and AI SDK documentation and examples |
+| `odata-vocabularies` | OData annotation terms and types; experimental labels are retained |
+| `btp-job-scheduling-service`, `btp-cloud-logging` | Application jobs and observability |
+| `btp-cloud-identity-services`, `btp-cloud-identity-integration` | Identity Authentication, Identity Provisioning, and system integration |
+| `btp-integration-suite`, `btp-event-mesh` | Consolidated Integrations and APIs guide, plus Event Mesh |
+| `btp-business-application-studio` | Dev spaces, development, and troubleshooting |
+| `btp-continuous-integration-and-delivery`, `btp-cloud-transport-management` | Managed pipelines and cloud transports |
+
+Integration Suite indexes `docs/ISuite_Integrations_APIs` and `docs/ISuite_Event_Mesh`. Parallel Cloud Integration/API Management guide copies are excluded to avoid repeated content and mixed navigation terminology. Python SDK sources include current `docs-python` content; historical version folders are excluded.
+
+SAP-docs repositories carry CC-BY-4.0 notices; SAP Cloud SDK, AI SDK, and OData vocabularies carry Apache-2.0 notices. The source checkouts retain their upstream license files, and search/fetch results link to the original documents. See [source expansion plan](docs/source-expansion-plan.md) for validation and scope.
+
 ### Online sources (live queries, enabled by default)
 
 | Source | Description |
@@ -58,7 +96,7 @@ An MCP server that gives AI assistants (Claude, Cursor, ChatGPT, etc.) access to
 
 | Tool | Description |
 |------|-------------|
-| `search` | Unified hybrid search (BM25 + semantic) across offline docs and optional online sources. Supports `query`, `k`, `includeOnline`, `includeSamples`, `abapFlavor`, `sources` parameters. |
+| `search` | Unified search (BM25 with optional semantic ranking) across offline docs and optional online sources. Supports `query`, `k`, `includeOnline`, `includeSamples`, `abapFlavor`, `sources` parameters. |
 | `fetch` | Retrieve full document content by ID returned from `search`. |
 | `abap_feature_matrix` | Check ABAP feature availability across SAP releases (7.40–LATEST) using the [Software Heroes feature matrix](https://software-heroes.com/en/abap-feature-matrix). |
 | `sap_community_search` | Dedicated SAP Community search via the Khoros LiQL API — returns full content of top posts. Use when `search` results are insufficient for specific errors or workarounds. |
@@ -83,7 +121,7 @@ An MCP server that gives AI assistants (Claude, Cursor, ChatGPT, etc.) access to
 
 - Upstream source of truth: `mcp-sap-docs`
 - One-way sync target: `abap-mcp-server`
-- Search uses **Hybrid BM25 + Semantic (embedding)** fusion via Reciprocal Rank Fusion (RRF)
+- Search defaults to **BM25 keyword ranking**; optional semantic scores are combined via Reciprocal Rank Fusion (RRF)
 - Embeddings model: `Xenova/all-MiniLM-L6-v2` (~90 MB, cached in `dist/models/`)
 
 ## Variant Selection
@@ -120,25 +158,41 @@ MCP_VARIANT=abap npm run start:streamable
 
 Ranking and filtering highlights:
 
-- **Hybrid BM25 + Semantic (embedding) search** — keyword and meaning, fused via RRF
+- **BM25 search with optional semantic ranking** — keyword and meaning, fused via RRF
 - Reciprocal Rank Fusion (RRF) across offline and online sources
 - Source-level boosts from metadata
 - `includeSamples` can remove sample-heavy sources
 - `abapFlavor` (`standard` / `cloud` / `auto`) filters official ABAP docs libraries while keeping non-ABAP sources
 - `sources` can restrict offline libraries explicitly
 
+## Fetch content limits
+
+Community post bodies are returned as Markdown, including code, links, images and
+tables. Clients that previously parsed raw Community HTML must consume Markdown.
+Document IDs, source URLs and response schemas are unchanged.
+If conversion fails, that post keeps its original HTML with a notice; other
+posts in the same batch are still returned.
+
+SAP Help and Community fetches default to 75,000 characters. Shortened results
+include `metadata.truncation` with exact loss counts. Self-hosted servers can set
+`MAX_CONTENT_LENGTH` before startup; see [content size limits](docs/CONTENT-SIZE-LIMITS.md).
+
+Each outbound SAP Help or Community HTTP request has a 10-second timeout, including
+reading its response body. Self-hosted servers can set `SAP_HELP_TIMEOUT_MS` and
+`SAP_COMMUNITY_TIMEOUT_MS` before startup. Values must be whole milliseconds from
+1 to 2,147,483,647; invalid values use the default. A tool call that retrieves a
+document in several requests can take longer than one request timeout.
+
 ## Hybrid Search
 
-The offline search combines BM25 (FTS5 keyword matching) with semantic similarity
-(dense embeddings via `Xenova/all-MiniLM-L6-v2`). This allows natural-language and
-paraphrase queries to find relevant docs even when the exact keywords are missing.
+Offline search defaults to BM25 keyword ranking. Optional semantic ranking uses
+`Xenova/all-MiniLM-L6-v2` to reorder the lexical candidates; it does not search outside
+that candidate pool. Enable it explicitly with `EMBEDDING_WEIGHT=0.7` after building
+complete document and section embeddings and evaluating your own queries.
 
-Example: _"how to check if a user has permission"_ finds `AUTHORITY-CHECK` docs.
-
-Embeddings are pre-computed at build time and stored in `docs.sqlite`.
-The model (~90 MB) is cached in `dist/models/` (gitignored, in-project).
-
-See [docs/HYBRID-SEARCH.md](docs/HYBRID-SEARCH.md) for full details, size impact, and tuning.
+Embeddings are stored in `docs.sqlite`, with the model cached in `dist/models/`.
+Old or partial embedding artifacts fall back to lexical ranking with a rebuild warning.
+See [docs/HYBRID-SEARCH.md](docs/HYBRID-SEARCH.md) for setup, limitations and costs.
 
 ## Offline-Only Mode
 
@@ -191,6 +245,16 @@ npm ci
 npm run setup
 npm run build
 ```
+
+`npm run setup` updates the selected variant's documentation sources to their
+configured branch tips and builds the index, including embeddings. Nested
+submodules stay at the commits recorded by those sources. To omit optional nested
+repositories (for example when their upstream URLs require SSH credentials), use
+`SKIP_NESTED_SUBMODULES=1 npm run setup` in Bash, including Git Bash on Windows.
+
+`npm run setup:submodules` instead checks out the repository's recorded source
+commits. It does not fetch the latest documentation or apply variant filtering.
+Run `npm run setup` when refreshing an existing installation.
 
 Start server modes:
 
@@ -262,7 +326,8 @@ docker run --rm -p 3124:3124 \
 
 For BTP CF, the recommended `sap-docs` path is to deploy the maintained
 `ghcr.io/marianfoo/mcp-sap-docs:sap-docs` image with MTA. Cloud Foundry only
-pulls and runs the prepared semantic image.
+pulls and runs the prepared image, including embedding artifacts. Ranking remains
+lexical unless a positive `EMBEDDING_WEIGHT` is explicitly configured.
 
 See [docs/BTP-CF-DEPLOYMENT.md](docs/BTP-CF-DEPLOYMENT.md) for the public-first
 deployment guide. Start with
@@ -279,28 +344,40 @@ This repository contains direct sync automation:
 
 Flow:
 
-1. Push to `mcp-sap-docs/main`
-2. Workflow clones `abap-mcp-server`
-3. Tracked upstream files are synced (with exclude rules)
-4. ABAP overlay is applied
-5. `.mcp-variant` is forced to `abap`
-6. ABAP package identity is patched
-7. Commit is pushed to `abap-mcp-server/main`
+1. Release Please publishes a release in `mcp-sap-docs` after its release PR is merged
+2. The release workflow explicitly dispatches the ABAP sync workflow
+3. The sync workflow clones `abap-mcp-server`
+4. Tracked upstream files are synced (with exclude rules), then the ABAP overlay is applied
+5. `.mcp-variant` is forced to `abap` and ABAP package identity is patched
+6. A sync commit is pushed to `abap-mcp-server/main`
+7. That push triggers the ABAP deployment workflow
+
+The sync workflow also supports manual runs, including dry runs and a custom target branch.
+Only pushes to the downstream `main` branch trigger automatic deployment.
 
 Required secret in `mcp-sap-docs` repo:
 
-- `ABAP_REPO_SYNC_TOKEN`
-
-Commit message controls:
-
-- `[skip-sync]` skips sync workflow
+- `ABAP_REPO_SYNC_TOKEN`: a dedicated token with access to push code and workflow
+  changes to `abap-mcp-server`. Keep this separate from `GITHUB_TOKEN`, whose
+  pushes do not trigger subsequent workflows.
 
 ## Deployment Model
 
-- `mcp-sap-docs`: upstream implementation + sync trigger
-- `abap-mcp-server`: deployment trigger remains push-to-main in that repository
+- `mcp-sap-docs`: owns release versions and dispatches its deployment and ABAP sync when a release is created
+- `abap-mcp-server`: deploys on pushes to `main`, including upstream sync commits, or via `workflow_dispatch`
 
-This preserves ABAP deployment automation while keeping one shared upstream codebase.
+The downstream repository does not publish GitHub releases. Its deployment must
+therefore listen for sync pushes, not `release: published`. Upstream releases
+control when automatic syncs occur.
+
+The ABAP deployment workflow is maintained in
+`sync/abap.overlay/.github/workflows/deploy-abap-mcp-server.yml`. Change that
+upstream overlay so the fix persists across future syncs.
+
+After merging a deployment fix, publish the next upstream release or manually run
+`sync-to-abap-main.yml` against upstream `main`. Confirm that the downstream deploy
+run succeeds and that `https://mcp-abap.marianzeis.de/health` reports the version in
+the synced ABAP `package.json`; a successful sync alone does not confirm deployment.
 
 ## PM2 Runtime
 
@@ -337,3 +414,26 @@ MCP_VARIANT=abap npm run build:fts
 - `docs/TESTS.md`
 - `docs/UPSTREAM-ONE-WAY-SYNC-IMPLEMENTATION.md`
 - `REMOTE_SETUP.md`
+
+[werkbank-badge]: assets/add-to-werkbank.svg
+[werkbank-install]: https://getwerkbank.com/install-mcp?name=sap-docs&config=eyJ0eXBlIjoic3RyZWFtYWJsZV9odHRwIiwidXJsIjoiaHR0cHM6Ly9tY3Atc2FwLWRvY3MubWFyaWFuemVpcy5kZS9tY3AiLCJkZXNjcmlwdGlvbiI6IlNBUCBkb2N1bWVudGF0aW9uLCBub3RlcyBhbmQgY29tbXVuaXR5IHNlYXJjaCJ9
+
+### Curated SAP tutorials
+
+The SAP Docs profile includes 32 additional official tutorials in
+`sap-tutorials-ai`, `sap-tutorials-hana`, and `sap-tutorials-integration`:
+AI Core orchestration V2 and grounding, HANA Cloud SQLScript and CAP, Integration
+Suite MCP Gateway, and Cloud Transport Management. The existing Fiori OPA guide
+is still available separately.
+
+Use product and task terms, for example `SAP HANA Cloud SQLScript stored procedure
+tutorial` or `SAP Integration Suite MCP Gateway tutorial`. Use `sources` to narrow
+an ambiguous search; leave it unset for cross-source discovery. Tutorials provide
+worked examples and retain their prerequisites; product and SDK documentation
+remain the reference for detailed API behavior.
+
+The explicit selection is in [`config/tutorials.json`](config/tutorials.json).
+Fetched tutorials include readable option labels, absolute asset/prerequisite
+links, and their published page URL. The unpublished transport overview links to
+its official GitHub source. Source content and its original attribution are
+preserved; the original tutorial repository's license still applies.

@@ -8,6 +8,19 @@ export enum LogLevel {
   DEBUG = 3
 }
 
+export function redactUrlForLog(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return '[invalid url]';
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return `${u.protocol}[redacted]`;
+  }
+  return `${u.protocol}//${u.host}${u.pathname}`;
+}
+
 export class Logger {
   private level: LogLevel;
   private enableJson: boolean;

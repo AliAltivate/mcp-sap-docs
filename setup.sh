@@ -7,7 +7,7 @@ printf '🚀 Setting up SAP Documentation MCP Server...\n'
 
 # Install dependencies
 printf '📦 Installing dependencies...\n'
-npm install
+ONNXRUNTIME_NODE_INSTALL_CUDA="${ONNXRUNTIME_NODE_INSTALL_CUDA:-skip}" npm install
 
 # Rebuild the native addon against the *current* Node ABI. `npm install` keeps a
 # cached better-sqlite3 build, so a server Node upgrade (e.g. 22→24) leaves a
@@ -97,13 +97,13 @@ get_sparse_paths() {
     sources/openui5)                     printf 'src' ;;
     sources/wdi5)                        printf 'docs' ;;
     sources/btp-fiori-tools)             printf 'docs' ;;
-    sources/sap-tutorials)               printf 'tutorials/fiori-tools-mockserver-opa-testing' ;;
+    sources/sap-tutorials)               printf 'tutorials' ;;
     sources/open-ux-tools)               printf 'packages/create packages/fiori-docs-embeddings/data_local' ;;
     sources/ui5-tooling)                 printf 'docs' ;;
     sources/cloud-mta-build-tool)        printf 'docs' ;;
     sources/ui5-webcomponents)           printf 'docs' ;;
-    sources/cloud-sdk)                   printf 'docs-js docs-java' ;;
-    sources/cloud-sdk-ai)                printf 'docs-js docs-java' ;;
+    sources/cloud-sdk)                   printf 'docs-js docs-java docs-python' ;;
+    sources/cloud-sdk-ai)                printf 'docs-js docs-java docs-python' ;;
     sources/ui5-cc-spreadsheetimporter)  printf 'docs' ;;
     sources/dsag-abap-leitfaden)         printf 'docs' ;;
     sources/abap-docs)                   printf 'docs' ;;
@@ -112,12 +112,25 @@ get_sparse_paths() {
     sources/terraform-provider-btp)      printf 'docs' ;;
     sources/abap-atc-cr-cv-s4hc)         printf 'src' ;;
     sources/architecture-center)         printf 'docs' ;;
+    sources/btp-business-application-studio) printf 'docs' ;;
+    sources/btp-cloud-identity-services) printf 'docs' ;;
+    sources/btp-cloud-identity-services-system-integration-guide) printf 'docs' ;;
+    sources/btp-cloud-logging) printf 'docs' ;;
+    sources/btp-cloud-transport-management) printf 'docs' ;;
+    sources/btp-connectivity) printf 'docs' ;;
+    sources/btp-continuous-integration-and-delivery) printf 'docs' ;;
+    sources/btp-integration-suite) printf 'docs/ISuite_Integrations_APIs docs/ISuite_Event_Mesh' ;;
+    sources/btp-job-scheduling-service) printf 'docs' ;;
+    sources/odata-vocabularies) printf 'vocabularies' ;;
     *)                                   printf '' ;;
   esac
 }
 
 # Collect submodules from .gitmodules
 printf '  → Ensuring variant submodules are present (shallow, single branch)...\n'
+if [ -n "${SKIP_NESTED_SUBMODULES:-}" ]; then
+  printf '  → Skipping nested submodule initialization (SKIP_NESTED_SUBMODULES=1)\n'
+fi
 while IFS= read -r line; do
   name=$(echo "$line" | awk '{print $1}' | sed -E 's/^submodule\.([^ ]*)\.path$/\1/')
   path=$(echo "$line" | awk '{print $2}')
@@ -148,10 +161,18 @@ while IFS= read -r line; do
         GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-tags --single-branch --depth 1 --no-checkout --branch "$_clone_branch" "$url" "$path" || true
       }
       if [ -e "$path/.git" ]; then
-        git -C "$path" sparse-checkout init --cone
-        # word-split intentional: SPARSE_PATHS is space-separated directory names
-        # shellcheck disable=SC2086
-        git -C "$path" sparse-checkout set $SPARSE_PATHS
+        if [ "$path" = "sources/sap-tutorials" ]; then
+          # Only *.md files are indexed; a cone-mode 'tutorials' path also downloads
+          # ~10.5k media files. Use a single non-cone gitignore-style pattern.
+          # Switch mode with init, then set: older Git reads a --no-cone flag on set as a path.
+          git -C "$path" sparse-checkout init --no-cone
+          git -C "$path" sparse-checkout set '/tutorials/**/*.md'
+        else
+          git -C "$path" sparse-checkout init --cone
+          # word-split intentional: SPARSE_PATHS is space-separated directory names
+          # shellcheck disable=SC2086
+          git -C "$path" sparse-checkout set $SPARSE_PATHS
+        fi
         GIT_LFS_SKIP_SMUDGE=1 git -C "$path" checkout "$_clone_branch" || true
       fi
     else
@@ -163,12 +184,22 @@ while IFS= read -r line; do
     fi
   else
     printf '      - updating shallow to latest %s...\n' "$branch"
+    # Setup also creates standalone clones, which `git submodule sync` does not
+    # update. Follow the configured repository when its URL changes (e.g. a fork).
+    git -C "$path" remote set-url origin "$url"
     # Apply (or update) sparse checkout before fetch so blobs outside sparse paths
     # are never downloaded and existing ones are removed from the working tree
     if [ -n "$SPARSE_PATHS" ]; then
-      git -C "$path" sparse-checkout init --cone 2>/dev/null || true
-      # shellcheck disable=SC2086
-      git -C "$path" sparse-checkout set $SPARSE_PATHS || true
+      if [ "$path" = "sources/sap-tutorials" ]; then
+        # Only *.md files are indexed; a cone-mode 'tutorials' path also downloads
+        # ~10.5k media files. Use a single non-cone gitignore-style pattern.
+        git -C "$path" sparse-checkout init --no-cone || true
+        git -C "$path" sparse-checkout set '/tutorials/**/*.md' || true
+      else
+        git -C "$path" sparse-checkout init --cone 2>/dev/null || true
+        # shellcheck disable=SC2086
+        git -C "$path" sparse-checkout set $SPARSE_PATHS || true
+      fi
     fi
     # Limit origin to a single branch and fetch shallow
     git -C "$path" config --unset-all remote.origin.fetch >/dev/null 2>&1 || true
@@ -198,14 +229,19 @@ while IFS= read -r line; do
       git -C "$path" gc --prune=now --quiet 2>/dev/null || true
     fi
   fi
-done < <(git config -f .gitmodules --get-regexp 'submodule\..*\.path')
 
-if [ -n "${SKIP_NESTED_SUBMODULES:-}" ]; then
-  printf '  → Skipping nested submodule initialization (SKIP_NESTED_SUBMODULES=1)\n'
-else
-  printf '  → Initializing nested submodules to pinned commits (shallow)...\n'
-  git submodule update --init --recursive --depth 1 || true
-fi
+  if [ "$path" = "sources/sap-tutorials" ]; then
+    sh scripts/check-tutorials-complete.sh "$path"
+  fi
+
+  # Update children inside the selected source. Running this from the project
+  # root would reset every source to its older recorded commit and bypass variants.
+  if [ -z "${SKIP_NESTED_SUBMODULES:-}" ] && [ -e "$path/.git" ] && [ -f "$path/.gitmodules" ]; then
+    printf '      - initializing nested submodules to pinned commits (shallow)...\n'
+    git -C "$path" submodule sync --recursive
+    git -C "$path" submodule update --init --recursive --depth 1 || true
+  fi
+done < <(git config -f .gitmodules --get-regexp 'submodule\..*\.path')
 
 printf '  → Current submodule status (variant-active only):\n'
 # Filter status to only the submodules that this variant actually manages; skipped ones

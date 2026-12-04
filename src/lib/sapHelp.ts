@@ -7,10 +7,21 @@ import {
   SapHelpMetadataResponse,
   SapHelpPageContentResponse
 } from "./types.js";
-import { truncateContent } from "./truncate.js";
+import { truncateContent, type TruncationInfo, type TruncationResult } from "./truncate.js";
 import { htmlToMarkdown } from "./htmlToMarkdown.js";
+import { CONFIG } from "./config.js";
 
 const BASE = "https://help.sap.com";
+
+/**
+ * Turn a truncation result into the shape resolveSapHelpContent returns:
+ * `truncation` is omitted entirely when nothing was dropped, so callers can
+ * test for its presence.
+ */
+function truncateResult(result: TruncationResult): { content: string; truncation?: TruncationInfo } {
+  const { content, ...truncation } = result;
+  return truncation.wasTruncated ? { content, truncation } : { content };
+}
 
 // SAP Help search requests only the transtypes that `fetch` can actually render: fetch resolves the
 // `pagecontent` HTML fragment → htmlToMarkdown (resolveSapHelpContent), so PDF/"others" hits are
@@ -147,6 +158,7 @@ async function fetchHelpResults(query: string, version: string, product = ""): P
   };
   const response = await fetch(`${BASE}/http.svc/elasticsearch?${toQuery(searchParams)}`, {
     headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-search", Referer: BASE },
+    signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`SAP Help search failed: ${response.status} ${response.statusText}`);
@@ -253,17 +265,29 @@ export async function searchSapHelp(query: string, version?: string, product?: s
       };
     });
 
-    // Store the full search results in a simple cache for retrieval
-    // In a real implementation, you might want a more sophisticated cache
+    // Store the full search results in a simple cache for retrieval.
+    // Cap at 200 entries using insertion-order LRU: when full, evict the oldest key.
     if (!global.sapHelpSearchCache) {
       global.sapHelpSearchCache = new Map();
     }
     results.forEach((hit, index) => {
+      const cacheSet = (key: string, value: typeof hit) => {
+        const cache = global.sapHelpSearchCache!;
+        // Delete first so re-setting an existing key moves it to the newest position;
+        // otherwise a hit returned by this search can stay the oldest and be evicted.
+        cache.delete(key);
+        while (cache.size >= 200) {
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          cache.delete(oldest);
+        }
+        cache.set(key, value);
+      };
       const helpId = deriveSapHelpId(hit, index);
-      global.sapHelpSearchCache!.set(helpId, hit);
+      cacheSet(helpId, hit);
       const loio = validLoio(hit.loio);
       if (loio) {
-        global.sapHelpSearchCache!.set(loio, hit);
+        cacheSet(loio, hit);
       }
     });
 
@@ -337,7 +361,7 @@ export async function getSapHelpContent(resultId: string): Promise<string> {
  */
 export async function getSapHelpDocument(
   resultId: string
-): Promise<{ text: string; citation: SapHelpCitation }> {
+): Promise<{ text: string; citation: SapHelpCitation; truncation?: TruncationInfo }> {
   // fetch retrieves the same release the caller searched: search encodes the version into the
   // id, parseSapHelpId pulls it back off. No suffix → latest (prior behaviour).
   const { helpId, version } = parseSapHelpId(resultId);
@@ -359,7 +383,11 @@ export async function getSapHelpDocument(
   // requestedVersion is known only here (the inner resolve sees `undefined` on the fallback
   // call, so it can't record what was originally asked for). Stamp it on the citation so the
   // caller can compare requested-vs-served and tell whether pinning held or fell back.
-  return { text: resolved.content, citation: { ...resolved.citation, requestedVersion: version } };
+  return {
+    text: resolved.content,
+    citation: { ...resolved.citation, requestedVersion: version },
+    ...(resolved.truncation ? { truncation: resolved.truncation } : {})
+  };
 }
 
 /**
@@ -373,7 +401,7 @@ export async function getSapHelpDocument(
 async function resolveSapHelpContent(
   helpId: string,
   version?: string
-): Promise<{ content: string; citation: SapHelpCitation } | null> {
+): Promise<{ content: string; citation: SapHelpCitation; truncation?: TruncationInfo } | null> {
   const reSearchVersion = version ?? "";        // "" = latest (prior behaviour)
   const metadataVersion = version ?? "LATEST";  // version-matched build, else latest
   try {
@@ -400,6 +428,7 @@ async function resolveSapHelpContent(
       const searchUrl = `${BASE}/http.svc/elasticsearch?${toQuery(searchParams)}`;
       const searchResponse = await fetch(searchUrl, {
         headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-get", Referer: BASE },
+        signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
       });
       if (!searchResponse.ok) return null;
       const searchData: SapHelpSearchResponse = await searchResponse.json();
@@ -434,7 +463,7 @@ This SAP Help search result does not expose a LOIO page id through the search AP
         url: ensureAbsoluteUrl(hit.url),
         title: hit.title,
       };
-      return { content: truncateContent(fullContent).content, citation };
+      return { ...truncateResult(truncateContent(fullContent)), citation };
     }
 
     // Prepare metadata request parameters
@@ -464,6 +493,7 @@ This SAP Help search result does not expose a LOIO page id through the search AP
     const metadataUrl = `${BASE}/http.svc/deliverableMetadata?${toQuery(metadataParams)}`;
     const metadataResponse = await fetch(metadataUrl, {
       headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-metadata", Referer: BASE },
+      signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
     });
     if (!metadataResponse.ok) return null;
 
@@ -477,6 +507,7 @@ This SAP Help search result does not expose a LOIO page id through the search AP
     const pageUrl = `${BASE}/http.svc/pagecontent?${toQuery(pageParams)}`;
     const pageResponse = await fetch(pageUrl, {
       headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-content", Referer: BASE },
+      signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
     });
     if (!pageResponse.ok) return null;
 
@@ -516,8 +547,156 @@ ${cleanText}
       deliverableId: deliverable_id,
       buildNo,
     };
-    return { content: truncateContent(fullContent).content, citation };
+    return { ...truncateResult(truncateContent(fullContent)), citation };
   } catch {
     return null; // any error → allow fallback (caller throws if no path succeeds)
   }
+}
+
+async function requestDeliverableMetadata(
+  params: Record<string, string>
+): Promise<SapHelpMetadataResponse> {
+  const response = await fetch(`${BASE}/http.svc/deliverableMetadata?${toQuery(params)}`, {
+    headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-fetch-url", Referer: BASE },
+    signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Metadata request failed: ${response.status} ${response.statusText}`);
+  }
+  return (await response.json()) as SapHelpMetadataResponse;
+}
+
+/**
+ * Fetch a SAP Help Portal page directly by URL.
+ * Accepts full URLs like https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html
+ * Skips search — useful when you already have the URL from a browser or link.
+ */
+export async function getSapHelpContentByUrl(url: string): Promise<string> {
+  // Parse URL path: /docs/{product}/{deliverable}/{file}.html
+  const u = new URL(url, BASE);
+  if (u.hostname.toLowerCase() !== "help.sap.com") {
+    throw new Error(
+      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.origin}${u.pathname}`
+    );
+  }
+  const parts = u.pathname.split("/").filter(Boolean);
+  if (parts[0] !== "docs" || parts.length < 4) {
+    throw new Error(
+      `Invalid SAP Help URL. Expected: https://help.sap.com/docs/PRODUCT/DELIVERABLE/FILE.html — got: ${u.origin}${u.pathname}`
+    );
+  }
+
+  let product_url = parts[1];
+  let deliverable_url = parts[2];
+  let topic_url = parts[3];
+  const language = u.searchParams.get("language") || u.searchParams.get("locale") || "en-US";
+  let version = u.searchParams.get("version") || "LATEST";
+
+  // Fetch deliverable metadata. SAP Help may return a redirect when the
+  // requested deliverable moved or when the topic is absent from a version.
+  let metadataData = await requestDeliverableMetadata({
+    product_url,
+    topic_url,
+    version,
+    loadlandingpageontopicnotfound: "true",
+    deliverable_url,
+    language,
+    deliverableInfo: "1",
+    toc: "1",
+  });
+
+  let redirect = (metadataData?.data as { redirect?: string } | undefined)?.redirect;
+  if (redirect) {
+    const redirectUrl = new URL(redirect, BASE);
+    const redirectParts = redirectUrl.pathname.split("/").filter(Boolean);
+
+    if (redirectParts.length < 4) {
+      throw new Error(
+        `SAP Help could not find this page in version "${version}"; help.sap.com redirected to the landing page ${redirectUrl.href}. If the page belongs to an older release, add ?version=<versionId> to the URL (e.g. ?version=2023.001).`
+      );
+    }
+
+    // A version pinned in the URL must not be silently swapped for another release.
+    // "LATEST" is not a pin: it means "whatever release SAP serves".
+    const requestedVersion = u.searchParams.get("version");
+    const pinnedVersion = requestedVersion && requestedVersion.toUpperCase() !== "LATEST" ? requestedVersion : null;
+    const redirectVersion = redirectUrl.searchParams.get("version");
+    if (pinnedVersion && redirectVersion && redirectVersion !== pinnedVersion) {
+      throw new Error(
+        `SAP Help has no page for version "${pinnedVersion}" at this URL; help.sap.com redirected to version "${redirectVersion}" (${redirectUrl.href}). Fetch that URL instead if the other release is acceptable.`
+      );
+    }
+
+    // Follow at most one moved-deliverable redirect, then stop if redirected again.
+    product_url = redirectParts[1];
+    deliverable_url = redirectParts[2];
+    topic_url = redirectParts[3];
+    version = redirectUrl.searchParams.get("version") || version;
+
+    metadataData = await requestDeliverableMetadata({
+      product_url,
+      topic_url,
+      version,
+      loadlandingpageontopicnotfound: "true",
+      deliverable_url,
+      language,
+      deliverableInfo: "1",
+      toc: "1",
+    });
+
+    redirect = (metadataData?.data as { redirect?: string } | undefined)?.redirect;
+    if (redirect) {
+      const secondRedirectUrl = new URL(redirect, BASE);
+      throw new Error(
+        `SAP Help could not resolve this page in version "${version}"; help.sap.com redirected twice (last to ${secondRedirectUrl.href}). If the page belongs to an older release, add ?version=<versionId> to the URL (e.g. ?version=2023.001).`
+      );
+    }
+  }
+
+  const deliverable_id = metadataData?.data?.deliverable?.id;
+  const buildNo = metadataData?.data?.deliverable?.buildNo;
+  const file_path = metadataData?.data?.filePath || topic_url;
+
+  if (!deliverable_id || !buildNo || !file_path) {
+    throw new Error("Missing metadata fields (deliverable_id / buildNo / file_path). The URL may not be a standard help.sap.com docs page.");
+  }
+
+  // Fetch page content
+  const pageResponse = await fetch(
+    `${BASE}/http.svc/pagecontent?${toQuery({ deliverableInfo: "1", deliverable_id, buildNo, file_path })}`,
+    {
+      headers: { Accept: "application/json", "User-Agent": "mcp-sap-docs/help-content", Referer: BASE },
+      signal: AbortSignal.timeout(CONFIG.SAP_HELP_TIMEOUT_MS),
+    }
+  );
+  if (!pageResponse.ok) {
+    throw new Error(`Page content request failed: ${pageResponse.status} ${pageResponse.statusText}`);
+  }
+
+  const pageData: SapHelpPageContentResponse = await pageResponse.json();
+  const title = pageData?.data?.currentPage?.t || pageData?.data?.deliverable?.title || url;
+  const bodyHtml = pageData?.data?.body || "";
+
+  if (!bodyHtml) {
+    return `# ${title}\n\nNo content available for this page.`;
+  }
+
+  // Convert HTML to readable markdown (same converter as resolveSapHelpContent).
+  const cleanText = htmlToMarkdown(bodyHtml).trim();
+
+  const fullContent = `# ${title}
+
+**Source:** SAP Help Portal
+**URL:** ${url}
+**Product:** ${product_url}
+
+---
+
+${cleanText}
+
+---
+
+*This content is from the SAP Help Portal and represents official SAP documentation.*`;
+
+  return truncateContent(fullContent).content;
 }

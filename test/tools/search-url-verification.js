@@ -178,6 +178,26 @@ export default [
     )
   },
   {
+    name: 'UI5 CLI v4 middleware guide is searchable and fetchable',
+    validate: async ({ docsSearch }) => {
+      const id = '/ui5-tooling/pages/extensibility/CustomServerMiddleware';
+      const text = await docsSearch('custom UI5 server middleware', {
+        includeOnline: false, sources: ['ui5-tooling'], k: 10
+      });
+      if (!text.includes(id) || !text.includes('https://ui5.github.io/cli/v4/pages/extensibility/CustomServerMiddleware/')) {
+        return { passed: false, message: 'The stable middleware guide or its v4 URL is missing from search.' };
+      }
+      const { fetchLibraryDocumentation } = await import('../../dist/src/lib/localDocs.js');
+      const page = await fetchLibraryDocumentation(id);
+      const section = await fetchLibraryDocumentation(`${id}#custom-middleware-implementation`);
+      return {
+        passed: Boolean(page?.text.includes('server-middleware') && page.text.includes('customMiddleware')
+          && section?.text.includes('middlewareUtil')),
+        message: 'Fetch must return the middleware configuration and implementation, including section IDs.'
+      };
+    }
+  },
+  {
     name: 'sap.fe.test API generated source appears with pinned Open UX URL',
     validate: ({ docsSearch }) => validateVisibleSearchResult({
       docsSearch,
@@ -221,6 +241,14 @@ export default [
       expectedSource: 'fiori-tools-opa-guide',
       expectedUrlPattern: /^https:\/\/github\.com\/sap-tutorials\/Tutorials\/blob\/master\/tutorials\/fiori-tools-mockserver-opa-testing\//
     })
+  },
+  {
+    name: 'OPA5 generated source has a pinned nested Open UX URL',
+    validate: () => validateSourceFilteredUrl(
+      'fiori-opa5-docu',
+      'JourneyRunner Configuration',
+      /^https:\/\/github\.com\/SAP\/open-ux-tools\/blob\/[a-f0-9]{40}\/packages\/fiori-docs-embeddings\/data_local\/skills_copy\/sap-fiori-opa5-test-development\/[^/]+\.md#L\d+-L\d+$/
+    )
   },
   {
     name: 'Each new source returns at least one source-filtered result',

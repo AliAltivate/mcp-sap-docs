@@ -12,9 +12,10 @@
  * that hasn't been through the updated setup.sh yet.
  */
 
-import { describe, it, expect } from "vitest";
-import { existsSync, readdirSync } from "fs";
-import { execSync } from "child_process";
+import { describe, it, expect, afterAll } from "vitest";
+import { existsSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "fs";
+import { execSync, execFileSync, spawnSync } from "child_process";
+import { tmpdir } from "os";
 import path from "path";
 
 // ---------------------------------------------------------------------------
@@ -81,6 +82,19 @@ const REQUIRED_SOURCE_DIRS: Array<{ label: string; dir: string }> = [
   { label: "abap-platform-reuse-services root", dir: "sources/abap-platform-reuse-services" },
   { label: "btp-cloud-platform docs",         dir: "sources/btp-cloud-platform/docs" },
   { label: "sap-artificial-intelligence docs", dir: "sources/sap-artificial-intelligence/docs" },
+  { label: "btp-connectivity", dir: "sources/btp-connectivity/docs" },
+  { label: "cloud-sdk-python", dir: "sources/cloud-sdk/docs-python" },
+  { label: "cloud-sdk-ai-python", dir: "sources/cloud-sdk-ai/docs-python" },
+  { label: "odata-vocabularies", dir: "sources/odata-vocabularies/vocabularies" },
+  { label: "btp-job-scheduling-service", dir: "sources/btp-job-scheduling-service/docs" },
+  { label: "btp-cloud-logging", dir: "sources/btp-cloud-logging/docs" },
+  { label: "btp-cloud-identity-services", dir: "sources/btp-cloud-identity-services/docs" },
+  { label: "btp-cloud-identity-integration", dir: "sources/btp-cloud-identity-services-system-integration-guide/docs" },
+  { label: "btp-integration-suite", dir: "sources/btp-integration-suite/docs/ISuite_Integrations_APIs" },
+  { label: "btp-event-mesh", dir: "sources/btp-integration-suite/docs/ISuite_Event_Mesh" },
+  { label: "btp-business-application-studio", dir: "sources/btp-business-application-studio/docs" },
+  { label: "btp-continuous-integration-and-delivery", dir: "sources/btp-continuous-integration-and-delivery/docs" },
+  { label: "btp-cloud-transport-management", dir: "sources/btp-cloud-transport-management/docs" },
   // sapReleasedObjects uses sources/abap-atc-cr-cv-s4hc/src
   { label: "abap-atc-cr-cv-s4hc src",         dir: "sources/abap-atc-cr-cv-s4hc/src" },
 ];
@@ -110,6 +124,17 @@ interface ExclusionCheck {
 
 const EXCLUSION_CHECKS: ExclusionCheck[] = [
   {
+    submodule: "sources/btp-integration-suite",
+    sparseDirs: ["docs/ISuite_Integrations_APIs", "docs/ISuite_Event_Mesh"],
+    excludedDirs: ["docs/ci", "docs/apim", "docs/ISuite"],
+  },
+  {
+    submodule: "sources/cloud-sdk-ai",
+    sparseDirs: ["docs-js", "docs-java", "docs-python"],
+    excludedDirs: ["docs-js_versioned_docs", "docs-java_versioned_docs"],
+  },
+
+  {
     submodule: "sources/openui5",
     sparseDirs: ["src"],
     // openui5 root has: grunt/ lib/ docs/ plus src/  — only src/ is needed
@@ -128,8 +153,8 @@ const EXCLUSION_CHECKS: ExclusionCheck[] = [
   },
   {
     submodule: "sources/sap-tutorials",
-    sparseDirs: ["tutorials/fiori-tools-mockserver-opa-testing"],
-    excludedDirs: ["tutorials/abap-environment-trial-onboarding", "tutorials/hana-cloud-mission-trial-2"],
+    sparseDirs: ["tutorials"],
+    excludedDirs: [],
   },
   {
     submodule: "sources/open-ux-tools",
@@ -138,7 +163,7 @@ const EXCLUSION_CHECKS: ExclusionCheck[] = [
   },
   {
     submodule: "sources/cloud-sdk",
-    sparseDirs: ["docs-js", "docs-java"],
+    sparseDirs: ["docs-js", "docs-java", "docs-python"],
     // cloud-sdk root has: src/ static/ styles/ docs-js_versioned_docs/ etc.
     excludedDirs: ["src", "static", "docs-js_versioned_docs", "docs-java_versioned_docs"],
   },
@@ -176,7 +201,8 @@ describe("sparse checkout - excluded directories are absent", () => {
     it(`${submodule}: git reports sparse paths include ${sparseDirs.join(", ")}`, () => {
       for (const sp of sparseDirs) {
         expect(
-          sparseList.some((p) => p === sp || p.startsWith(sp + "/")),
+          // Non-cone patterns are listed as-is (e.g. "/tutorials/**/*.md").
+          sparseList.map((p) => p.replace(/^\//, "")).some((p) => p === sp || p.startsWith(sp + "/")),
           `Expected "${sp}" in sparse-checkout list for ${submodule}. Got: ${sparseList.join(", ")}`
         ).toBe(true);
       }
@@ -201,4 +227,138 @@ describe("sparse checkout - excluded directories are absent", () => {
       });
     }
   }
+});
+
+describe('curated tutorial checkout', () => {
+  it('contains every explicitly selected tutorial', async () => {
+    const fs = await import('node:fs');
+    const config = JSON.parse(fs.readFileSync('config/tutorials.json', 'utf8'));
+    for (const group of Object.values(config.groups) as Array<{ tutorials: string[] }>) {
+      for (const id of group.tutorials) {
+        expect(existsSync(`sources/sap-tutorials/tutorials/${id}/${id}.md`), id).toBe(true);
+      }
+    }
+    // The fork indexes the full tutorial corpus (/sap-tutorials), so both
+    // checkouts take the whole tutorials/ directory. Only *.md files are read,
+    // so they must use a non-cone sparse pattern rather than cone-mode 'tutorials'
+    // (which also downloads ~10.5k media files).
+    const setup = fs.readFileSync('setup.sh', 'utf8');
+    const docker = fs.readFileSync('Dockerfile', 'utf8');
+    for (const source of [setup, docker]) {
+      expect(source).toContain("sparse-checkout init --no-cone");
+      expect(source).toContain("sparse-checkout set '/tutorials/**/*.md'");
+      expect(source).not.toContain("set --no-cone");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// check-tutorials-complete.sh: behavioural coverage against real git repos
+// ---------------------------------------------------------------------------
+
+describe('check-tutorials-complete.sh', () => {
+  const scriptPath = path.resolve(process.cwd(), 'scripts/check-tutorials-complete.sh');
+  const tempDirs: string[] = [];
+
+  function makeRepo(files: Record<string, string>): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'sap-tutorials-check-'));
+    tempDirs.push(dir);
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    for (const [rel, content] of Object.entries(files)) {
+      const full = path.join(dir, rel);
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+    execFileSync(
+      'git',
+      ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init'],
+      { cwd: dir },
+    );
+    return dir;
+  }
+
+  function run(dir: string) {
+    return spawnSync('sh', [scriptPath, dir], { encoding: 'utf8' });
+  }
+
+  afterAll(() => {
+    for (const dir of tempDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const fullRepoFiles: Record<string, string> = {
+    'README.md': '# readme\n',
+    'tutorials/a/a.md': '# a\n',
+    'tutorials/b/b.md': '# b\n',
+    'tutorials/c/sub/c.md': '# c\n',
+    'tutorials/a/img/x.png': 'png\n',
+  };
+
+  it('exits 0 when every tracked tutorial .md is on disk', () => {
+    const dir = makeRepo(fullRepoFiles);
+    const result = run(dir);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
+  it('fails when a tracked tutorial .md is missing from disk', () => {
+    const dir = makeRepo(fullRepoFiles);
+    rmSync(path.join(dir, 'tutorials/b/b.md'));
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('1 of 3 tracked tutorial .md files missing on disk');
+  });
+
+  it('fails when an untracked .md on disk would make the counts match', () => {
+    const dir = makeRepo(fullRepoFiles);
+    rmSync(path.join(dir, 'tutorials/b/b.md'));
+    writeFileSync(path.join(dir, 'tutorials/b/draft.md'), '# draft\n');
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('1 of 3');
+  });
+
+  it('fails when tutorials/ is missing', () => {
+    const dir = makeRepo({ 'README.md': '# readme\n' });
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('tutorials/ missing');
+  });
+
+  it('fails when git tracks no tutorial .md files', () => {
+    const dir = makeRepo({ 'tutorials/a/img/x.png': 'png\n' });
+    const result = run(dir);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('git tracks no');
+  });
+
+  it('is wired into setup.sh and the Dockerfile so a failed check stops the build', () => {
+    const setup = readFileSync('setup.sh', 'utf8');
+    expect(setup).toContain('set -euo pipefail');
+
+    const setupCalls = setup
+      .split('\n')
+      .filter((line) => line.includes('check-tutorials-complete.sh'));
+    expect(setupCalls.length).toBeGreaterThanOrEqual(1);
+    for (const line of setupCalls) {
+      expect(line).toMatch(/^\s*sh scripts\/check-tutorials-complete\.sh "\$path"\s*$/);
+    }
+
+    const docker = readFileSync('Dockerfile', 'utf8');
+    const dockerCalls = docker
+      .split('\n')
+      .filter((line) => line.includes('check-tutorials-complete.sh'));
+    expect(dockerCalls.length).toBeGreaterThanOrEqual(1);
+    for (const line of dockerCalls) {
+      expect(line).toMatch(/sh scripts\/check-tutorials-complete\.sh "\$path" \|\| exit 1;/);
+      expect(line).not.toContain('|| true');
+    }
+
+    const completeDir = makeRepo(fullRepoFiles);
+    expect(run(completeDir).status).toBe(0);
+    rmSync(path.join(completeDir, 'tutorials/a/a.md'));
+    expect(run(completeDir).status).not.toBe(0);
+  });
 });

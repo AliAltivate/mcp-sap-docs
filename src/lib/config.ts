@@ -1,6 +1,22 @@
 import { getVariantConfig } from "./variant.js";
 
 const variant = getVariantConfig();
+const configuredEmbeddingWeight = Number(process.env.EMBEDDING_WEIGHT || 0);
+const embeddingWeight = Number.isFinite(configuredEmbeddingWeight) && configuredEmbeddingWeight > 0
+  ? configuredEmbeddingWeight : 0;
+
+// Invalid limits fall back to the default rather than breaking content fetches.
+const DEFAULT_MAX_CONTENT_LENGTH = 75000;
+const configuredMaxContentLength = Number(process.env.MAX_CONTENT_LENGTH);
+const maxContentLength = Number.isSafeInteger(configuredMaxContentLength) && configuredMaxContentLength > 0
+  ? configuredMaxContentLength : DEFAULT_MAX_CONTENT_LENGTH;
+
+// Node timers overflow above this range; invalid settings use the 10-second default.
+function requestTimeoutMs(value: string | undefined): number {
+  const milliseconds = Number(value);
+  return Number.isInteger(milliseconds) && milliseconds > 0 && milliseconds <= 2_147_483_647
+    ? milliseconds : 10_000;
+}
 
 // Central configuration for search system
 export const CONFIG = {
@@ -19,8 +35,9 @@ export const CONFIG = {
   EXCERPT_LENGTH_COMMUNITY: 1000, // Community search results excerpt length
   
   // Maximum content length for SAP Help and Community full content retrieval
-  // Limits help prevent token overflow and keep responses manageable (~18,750 tokens)
-  MAX_CONTENT_LENGTH: 75000,  // 75,000 characters
+  // This is a character budget, not a token limit. Self-hosted
+  // deployments can raise or lower it via MAX_CONTENT_LENGTH.
+  MAX_CONTENT_LENGTH: maxContentLength,
 
   // ---------------------------------------------------------------------------
   // Software Heroes API Configuration
@@ -57,19 +74,28 @@ export const CONFIG = {
   DISCOVERY_CENTER_CACHE_TTL_MS: Number(process.env.DISCOVERY_CENTER_CACHE_TTL_MS || 3600000),
 
   // ---------------------------------------------------------------------------
+  // SAP Help / SAP Community outbound request timeouts
+  // ---------------------------------------------------------------------------
+
+  // Per-request timeout in milliseconds (default: 10 seconds). A stalled upstream
+  // aborts the request instead of hanging the tool call.
+  SAP_HELP_TIMEOUT_MS: requestTimeoutMs(process.env.SAP_HELP_TIMEOUT_MS),
+  SAP_COMMUNITY_TIMEOUT_MS: requestTimeoutMs(process.env.SAP_COMMUNITY_TIMEOUT_MS),
+
+  // ---------------------------------------------------------------------------
   // Hybrid Search (BM25 + Embeddings) Configuration
   // ---------------------------------------------------------------------------
 
-  // RRF weight for semantic (embedding) results (default: 0.7)
-  // Lower than offline BM25 weight (1.0) so BM25 precision is preserved
-  EMBEDDING_WEIGHT: Number(process.env.EMBEDDING_WEIGHT || 0.7),
+  // Semantic ranking is opt-in; use lexical ranking by default.
+  // Set a positive weight (for example 0.7) after evaluating your search workload.
+  EMBEDDING_WEIGHT: embeddingWeight,
 
   // Directory where the embedding model is cached (gitignored, in-project)
   MODELS_DIR: process.env.MODELS_DIR || "dist/models",
 
-  // Preload the embedding model at startup. Disable this for FTS-only builds
-  // where dist/data/docs.sqlite intentionally has no embeddings table.
-  PRELOAD_EMBEDDINGS: process.env.MCP_PRELOAD_EMBEDDINGS !== "false",
+  // Preload only when semantic ranking is enabled. The existing switch can
+  // still disable preloading for FTS-only artifacts or load-on-demand usage.
+  PRELOAD_EMBEDDINGS: embeddingWeight > 0 && process.env.MCP_PRELOAD_EMBEDDINGS !== "false",
 
   // ---------------------------------------------------------------------------
   // UI5 Lib Diff Configuration
